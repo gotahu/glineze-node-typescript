@@ -252,6 +252,21 @@ test('protects admin pages and exchanges a clean login URL for a secure session'
   assert.match(adminStyles.headers.get('content-type'), /css/);
   assert.match(await adminStyles.text(), /\.save-dock/);
 
+  const iconStyles = await globalThis.fetch(`${origin}/admin/assets/tabler-icons.css`);
+  assert.equal(iconStyles.status, 200);
+  const iconFontUrls = [...(await iconStyles.text()).matchAll(/url\("?([^")]+)"?\)/g)].map(
+    (match) => new globalThis.URL(match[1], `${origin}/admin/assets/tabler-icons.css`).href
+  );
+  assert.ok(iconFontUrls.length > 0);
+  for (const fontUrl of iconFontUrls) {
+    const font = await globalThis.fetch(fontUrl);
+    assert.equal(font.status, 200, fontUrl);
+    assert.match(font.headers.get('content-type'), /font\/woff2/);
+    await font.arrayBuffer();
+  }
+  const unknownFont = await globalThis.fetch(`${origin}/admin/assets/fonts/tabler-icons.ttf`);
+  assert.notEqual(unknownFont.status, 200);
+
   const getAction = await globalThis.fetch(`${origin}/admin/actions/reload-config`, {
     headers: { cookie },
   });

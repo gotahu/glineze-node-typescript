@@ -32,7 +32,7 @@ test('serves health and status data and stops the listening server', async (t) =
 
   const health = await globalThis.fetch(`${origin}/health`);
   assert.equal(health.status, 200);
-  assert.equal(await health.text(), 'This app is running');
+  assert.match(await health.text(), /^This app is running\nversion: \S+\ncommit: \S+$/);
 
   const status = await globalThis.fetch(`${origin}/api/status`);
   assert.equal(status.status, 200);
