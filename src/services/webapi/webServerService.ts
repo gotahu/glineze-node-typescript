@@ -7,6 +7,7 @@ import {
   NotionAutomationWebhookEvent,
   Services,
 } from '../../types/types';
+import { getBuildInfo } from '../../utils/buildInfo';
 import { logger } from '../../utils/logger';
 import {
   NotionAutomationService,
@@ -122,7 +123,12 @@ export class WebServerService {
     });
 
     this.app.get('/health', (_req, res) => {
-      res.set('Cache-Control', 'no-store').status(200).type('text').send('This app is running');
+      const { version, commit } = getBuildInfo();
+      res
+        .set('Cache-Control', 'no-store')
+        .status(200)
+        .type('text')
+        .send(`This app is running\nversion: ${version}\ncommit: ${commit}`);
     });
 
     const notionAutomation = this.notionAutomation;
