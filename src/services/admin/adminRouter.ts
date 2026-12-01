@@ -95,12 +95,20 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
       .type('text/css')
       .sendFile(path.resolve(require.resolve('@tabler/icons-webfont/dist/tabler-icons.min.css')));
   });
-  router.get('/assets/fonts/tabler-icons.woff2', (_req, res) => {
-    res
-      .type('font/woff2')
-      .sendFile(
-        path.resolve(require.resolve('@tabler/icons-webfont/dist/fonts/tabler-icons.woff2'))
-      );
+  // 3.53 以降の tabler-icons.min.css は、分類ごとに分割した woff2 を参照する。
+  const tablerFontsDirectory = path.join(
+    path.dirname(require.resolve('@tabler/icons-webfont/dist/tabler-icons.min.css')),
+    'fonts'
+  );
+  router.get('/assets/fonts/:file', (req, res, next) => {
+    const file = String(req.params.file);
+    if (!/^tabler-icons(?:\.[a-z0-9-]+)?\.woff2$/.test(file)) {
+      next();
+      return;
+    }
+    res.type('font/woff2').sendFile(file, { root: tablerFontsDirectory }, (error) => {
+      if (error && !res.headersSent) next();
+    });
   });
   router.get('/assets/admin.css', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
