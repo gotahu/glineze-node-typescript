@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm
+FROM node:26.14.0-bookworm
 
 WORKDIR /app
 COPY package*.json ./
