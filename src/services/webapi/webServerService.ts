@@ -9,6 +9,7 @@ import {
 } from '../../types/types';
 import { getBuildInfo } from '../../utils/buildInfo';
 import { logger } from '../../utils/logger';
+import { trustAdjacentProxy } from './clientAddress';
 import {
   NotionAutomationService,
   UnsupportedNotionWebhookResourceError,
@@ -69,6 +70,7 @@ export class WebServerService {
 
   private configureMiddleware() {
     this.app.disable('x-powered-by');
+    this.app.set('trust proxy', trustAdjacentProxy);
     this.app.use((req, res, next) => {
       res.set({
         'X-Content-Type-Options': 'nosniff',

@@ -14,6 +14,7 @@ import {
   isConfigKey,
 } from '../../config';
 import { logger } from '../../utils/logger';
+import { getClientRateLimitKey } from '../webapi/clientAddress';
 import { ADMIN_CLIENT_JS } from './adminClient';
 import { AdminConsoleService, AdminOperationError } from './adminConsoleService';
 import { AdminLoginLinkService } from './adminLoginLinkService';
@@ -147,6 +148,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     limit: 20,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    keyGenerator: getClientRateLimitKey,
   });
   router.get('/login', loginLimiter, async (req, res) => {
     try {

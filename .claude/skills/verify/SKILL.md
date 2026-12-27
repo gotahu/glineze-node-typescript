@@ -58,6 +58,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 | 設定（Notionの設定DB） | `src/config/*` | `config`、`configDefinitions` | 管理画面で値の表示と保存 |
 | 管理画面 | `src/services/admin/*` | `admin*`、`browser/admin` | `/admin/settings`、`verify:assets` |
 | ステータスページ・Web API | `src/services/webapi/statusPage.ts`、`webServerService.ts` | `statusPage`、`webServerLifecycle` | `/`、`/api/status`、`/health` |
+| ログイン回数の制限・接続元の判定 | `src/services/webapi/clientAddress.ts` | `loginRateLimit` | 不可（前段のプロキシがない） |
 | Notion Automationのwebhook | `src/services/webapi/notion*` | `notionWebhookSecurity` | 不可（プレビューでは無効） |
 | Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`breakoutRoom*`、`deleteChannelCommand` | 不可 |
 | Discordの補助機能 | `src/services/discord/functions/*`、`threadMember.ts`、`allMembersRole.ts`、`messageHandler.ts` | `relayFunction`、`countdownFunctions`、`threadMember`、`allMembersRole` | 不可 |

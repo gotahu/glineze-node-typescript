@@ -198,6 +198,10 @@ URLは`${ADMIN_BASE_URL}/admin/login?token=...`とする。起動時とCron実�
 
 ログイン検証ルートにはIP単位のレート制限を設ける。
 
+接続元は、直前のプロキシが`X-Forwarded-For`の右端に書き足したアドレスで判定する。直前の接続元が内部ネットワークにない場合は、このヘッダーを使わない。右端がCloudflareの公開IPであれば、`CF-Connecting-IP`を利用者のアドレスとする。利用者が偽れる値（`X-Forwarded-For`の右端以外、Cloudflareを通らない`CF-Connecting-IP`）は使わない。
+
+この判定は、コンテナのポートをホストに直接公開せず、必ずプロキシを通すことを前提とする。右端が内部ネットワークのアドレスになる構成では利用者を区別できず、全員を共通で数える。CloudflareのIP範囲は`src/services/webapi/clientAddress.ts`に記載する。
+
 トークンの実装には`@hapi/iron`を第一候補とする。実装前に最小限の検証を行い、Node.jsのCommonJS構成で期限付きのsealed tokenを扱えることを確認する。適合しない場合はNode.jsの`crypto`を使い、HMAC-SHA-256署名トークンを独立した小さなモジュールとテストで実装する。
 
 ### 7.3 ログイン処理
