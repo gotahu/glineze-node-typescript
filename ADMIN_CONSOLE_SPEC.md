@@ -185,6 +185,7 @@ Notion APIには複数ページ更新のトランザクションがないため�
 | `ADMIN_TOKEN_ROTATION_CRON`   | 任意     | 既定値`5 4 * * *`、Asia/Tokyo            |
 | `ADMIN_TOKEN_TTL_HOURS`       | 任意     | 既定値48                                 |
 | `ADMIN_SESSION_TTL_HOURS`     | 任意     | 既定値12                                 |
+| `TRUSTED_PROXY_SOURCE_IP`     | 任意     | プロキシが記録するcloudflaredの接続元IP  |
 
 `ADMIN_AUTH_SECRET`と生のログイントークンをログへ出力してはならない。
 
@@ -198,9 +199,7 @@ URLは`${ADMIN_BASE_URL}/admin/login?token=...`とする。起動時とCron実�
 
 ログイン検証ルートにはIP単位のレート制限を設ける。
 
-接続元は、直前のプロキシが`X-Forwarded-For`の右端に書き足したアドレスで判定する。直前の接続元が内部ネットワークにない場合は、このヘッダーを使わない。右端がCloudflareの公開IPであれば、`CF-Connecting-IP`を利用者のアドレスとする。利用者が偽れる値（`X-Forwarded-For`の右端以外、Cloudflareを通らない`CF-Connecting-IP`）は使わない。
-
-この判定は、コンテナのポートをホストに直接公開せず、必ずプロキシを通すことを前提とする。右端が内部ネットワークのアドレスになる構成では利用者を区別できず、全員を共通で数える。CloudflareのIP範囲は`src/services/webapi/clientAddress.ts`に記載する。
+接続元は、直前のプロキシが`X-Forwarded-For`の右端に書き足したアドレスで判定する。これが環境変数`TRUSTED_PROXY_SOURCE_IP`と一致するときだけ、`CF-Connecting-IP`を利用者のアドレスとして数える。未設定、不正な値、不一致のときは、全員を共通の枠で数える。
 
 トークンの実装には`@hapi/iron`を第一候補とする。実装前に最小限の検証を行い、Node.jsのCommonJS構成で期限付きのsealed tokenを扱えることを確認する。適合しない場合はNode.jsの`crypto`を使い、HMAC-SHA-256署名トークンを独立した小さなモジュールとテストで実装する。
 

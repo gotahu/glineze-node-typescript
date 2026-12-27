@@ -11,39 +11,15 @@ const INTERNAL_RANGES = [
   'fc00::/7',
 ];
 
-// https://www.cloudflare.com/ips/ の一覧（2026-12-27 に確認）。
-// 一覧にない範囲から届いた場合は、Cloudflare 側の IP ごとに数えるだけで、制限は緩まない。
-const CLOUDFLARE_RANGES = [
-  '173.245.48.0/20',
-  '103.21.244.0/22',
-  '103.22.200.0/22',
-  '103.31.4.0/22',
-  '141.101.64.0/18',
-  '108.162.192.0/18',
-  '190.93.240.0/20',
-  '188.114.96.0/20',
-  '197.234.240.0/22',
-  '198.41.128.0/17',
-  '162.158.0.0/15',
-  '104.16.0.0/13',
-  '104.24.0.0/14',
-  '172.64.0.0/13',
-  '131.0.72.0/22',
-  '2400:cb00::/32',
-  '2606:4700::/32',
-  '2803:f800::/32',
-  '2405:b500::/32',
-  '2405:8100::/32',
-  '2a06:98c0::/29',
-  '2c0f:f248::/32',
-];
-
-const internalAddresses = createBlockList(INTERNAL_RANGES);
-const cloudflareAddresses = createBlockList(CLOUDFLARE_RANGES);
+const internalAddresses = new BlockList();
+for (const range of INTERNAL_RANGES) {
+  const [network, prefix] = range.split('/');
+  internalAddresses.addSubnet(network, Number(prefix), isIP(network) === 6 ? 'ipv6' : 'ipv4');
+}
 
 /**
  * Express の trust proxy に渡す判定。直前の接続元が内部ネットワークにいるときだけ信頼する。
- * req.ip は、そのプロキシが X-Forwarded-For の右端に書き足したアドレスになる。
+ * req.ips は、そのプロキシが X-Forwarded-For の右端に書き足したアドレスだけになる。
  * それより左は利用者が偽れるため、信頼しない。
  */
 export function trustAdjacentProxy(address: string, hop: number): boolean {
@@ -51,25 +27,25 @@ export function trustAdjacentProxy(address: string, hop: number): boolean {
 }
 
 /**
- * ログイン回数を数える単位を返す。
- * Cloudflare から届いたと確かめられたときだけ、Cloudflare が上書きする CF-Connecting-IP を使う。
+ * ログイン回数を数える単位を返す関数を作る。
+ * プロキシが記録した接続元が trustedSource と一致するときだけ、Cloudflare が上書きする
+ * CF-Connecting-IP で利用者を区別する。それ以外は、直前の接続元ごとの共通の枠で数える。
+ * trustedSource は1つの IP アドレスに限り、範囲や一覧は無効とする。
  */
-export function getClientRateLimitKey(req: Request): string {
-  const address = req.ip ?? req.socket.remoteAddress ?? '';
-  if (includesAddress(cloudflareAddresses, address)) {
-    const visitor = req.get('CF-Connecting-IP') ?? '';
-    if (isIP(visitor)) return ipKeyGenerator(visitor);
+export function createLoginRateLimitKey(trustedSource?: string): (req: Request) => string {
+  const trusted = new BlockList();
+  if (trustedSource && isIP(trustedSource)) {
+    trusted.addAddress(trustedSource, isIP(trustedSource) === 6 ? 'ipv6' : 'ipv4');
   }
-  return isIP(address) ? ipKeyGenerator(address) : 'unknown';
-}
 
-function createBlockList(ranges: string[]): BlockList {
-  const list = new BlockList();
-  for (const range of ranges) {
-    const [network, prefix] = range.split('/');
-    list.addSubnet(network, Number(prefix), isIP(network) === 6 ? 'ipv6' : 'ipv4');
-  }
-  return list;
+  return (req) => {
+    const recordedSource = req.ips.at(-1) ?? '';
+    const visitor = req.get('CF-Connecting-IP') ?? '';
+    if (includesAddress(trusted, recordedSource) && isIP(visitor)) {
+      return `visitor:${ipKeyGenerator(visitor)}`;
+    }
+    return `shared:${req.socket.remoteAddress ?? ''}`;
+  };
 }
 
 function includesAddress(list: BlockList, address: string): boolean {

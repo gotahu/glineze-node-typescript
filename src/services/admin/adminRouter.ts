@@ -14,7 +14,7 @@ import {
   isConfigKey,
 } from '../../config';
 import { logger } from '../../utils/logger';
-import { getClientRateLimitKey } from '../webapi/clientAddress';
+import { createLoginRateLimitKey } from '../webapi/clientAddress';
 import { ADMIN_CLIENT_JS } from './adminClient';
 import { AdminConsoleService, AdminOperationError } from './adminConsoleService';
 import { AdminLoginLinkService } from './adminLoginLinkService';
@@ -40,6 +40,7 @@ export type AdminRouterOptions = {
   sessionTtlMs: number;
   secureCookies?: boolean;
   developmentAccess?: boolean;
+  trustedProxySourceIp?: string;
   dashboard: () => DashboardSnapshot;
 };
 
@@ -148,7 +149,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     limit: 20,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    keyGenerator: getClientRateLimitKey,
+    keyGenerator: createLoginRateLimitKey(options.trustedProxySourceIp),
   });
   router.get('/login', loginLimiter, async (req, res) => {
     try {
