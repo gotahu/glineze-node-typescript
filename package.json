@@ -40,9 +40,9 @@
   "dependencies": {
     "@date-fns/tz": "^1.5.0",
     "@hapi/iron": "^7.0.1",
-    "@notionhq/client": "^5.35.0",
+    "@notionhq/client": "^5.35.2",
     "@picocss/pico": "^2.1.1",
-    "@tabler/icons-webfont": "^3.57.0",
+    "@tabler/icons-webfont": "^3.60.0",
     "axios": "^1.22.0",
     "csrf-sync": "^4.2.1",
     "date-fns": "^4.4.0",
@@ -54,7 +54,7 @@
     "express-session": "^1.19.0",
     "helmet": "^9.0.0",
     "htmx.org": "^2.0.11",
-    "memorystore": "^1.6.8",
+    "memorystore": "^1.6.9",
     "node-cron": "^4.6.0",
     "tsconfig-paths": "^4.2.0",
     "zod": "^4.6.7"
