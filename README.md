@@ -19,7 +19,7 @@ Discordへのログ送信が必要な場合は、`DISCORD_LOG_CHANNEL_ID`に送�
 npm run dev
 ```
 
-開発環境では管理画面を利用できます。本番環境での有効化と認証設定は[管理画面の運用手順](./ADMIN_CONSOLE.md)を参照してください。練習連絡の編集方法は[練習連絡テンプレート](./PRACTICE_TEMPLATE.md)に記載しています。
+開発環境では管理画面を利用できます。本番環境での有効化、認証設定、ログイン回数の制限（`TRUSTED_PROXY_SOURCE_IP`）は[管理画面の運用手順](./ADMIN_CONSOLE.md)を参照してください。練習連絡の編集方法は[練習連絡テンプレート](./PRACTICE_TEMPLATE.md)に記載しています。
 
 ## ビルドと検証
 

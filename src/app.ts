@@ -111,6 +111,7 @@ export const initializeServices = async () => {
               loginLinks: adminLoginLinks,
               consoleService: adminConsoleService,
               sessionSecret: adminSessionSecret!,
+              trustedProxySourceIp: env.TRUSTED_PROXY_SOURCE_IP,
               sessionTtlMs: env.ADMIN_SESSION_TTL_HOURS * 60 * 60 * 1_000,
               secureCookies: !developmentAdminEnabled,
               developmentAccess: developmentAdminEnabled,

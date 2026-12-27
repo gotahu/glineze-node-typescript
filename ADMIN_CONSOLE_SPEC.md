@@ -185,6 +185,7 @@ Notion APIには複数ページ更新のトランザクションがないため�
 | `ADMIN_TOKEN_ROTATION_CRON`   | 任意     | 既定値`5 4 * * *`、Asia/Tokyo            |
 | `ADMIN_TOKEN_TTL_HOURS`       | 任意     | 既定値48                                 |
 | `ADMIN_SESSION_TTL_HOURS`     | 任意     | 既定値12                                 |
+| `TRUSTED_PROXY_SOURCE_IP`     | 任意     | プロキシが記録するcloudflaredの接続元IP  |
 
 `ADMIN_AUTH_SECRET`と生のログイントークンをログへ出力してはならない。
 
@@ -197,6 +198,8 @@ URLは`${ADMIN_BASE_URL}/admin/login?token=...`とする。起動時とCron実�
 発行済みのトークンは、それぞれの有効期限まで検証できるようにする。更新に失敗した場合でも、期限内は既存のトークンを利用できる。検証失敗時は理由を詳細表示せず、同一の401画面を返す。
 
 ログイン検証ルートにはIP単位のレート制限を設ける。
+
+接続元は、直前のプロキシが`X-Forwarded-For`の右端に書き足したアドレスで判定する。これが環境変数`TRUSTED_PROXY_SOURCE_IP`と一致するときだけ、`CF-Connecting-IP`を利用者のアドレスとして数える。未設定、不正な値、不一致のときは、全員を共通の枠で数える。
 
 トークンの実装には`@hapi/iron`を第一候補とする。実装前に最小限の検証を行い、Node.jsのCommonJS構成で期限付きのsealed tokenを扱えることを確認する。適合しない場合はNode.jsの`crypto`を使い、HMAC-SHA-256署名トークンを独立した小さなモジュールとテストで実装する。
 

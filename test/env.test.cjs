@@ -90,3 +90,20 @@ test('requires complete HTTPS admin configuration only when enabled', () => {
   });
   assert.equal(valid.status, 0, valid.stderr);
 });
+
+test('starts without a trusted proxy source and never stops on an invalid one', () => {
+  for (const [value, expected] of [
+    [undefined, undefined],
+    ['invalid', 'invalid'],
+    [' 192.0.2.10 ', '192.0.2.10'],
+  ]) {
+    const result = evaluateEnv(
+      { TRUSTED_PROXY_SOURCE_IP: value },
+      {
+        code: `const { env } = require(${JSON.stringify(envModule)}); console.log(JSON.stringify({ value: env.TRUSTED_PROXY_SOURCE_IP }));`,
+      }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).value, expected);
+  }
+});

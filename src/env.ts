@@ -33,6 +33,8 @@ const envSchema = z
     ADMIN_TOKEN_ROTATION_CRON: z.string().min(1).default('5 4 * * *'),
     ADMIN_TOKEN_TTL_HOURS: z.coerce.number().int().positive().default(48),
     ADMIN_SESSION_TTL_HOURS: z.coerce.number().int().positive().default(12),
+    // 不正な値でも起動は止めず、ログイン回数を共通の枠で数える。
+    TRUSTED_PROXY_SOURCE_IP: z.string().trim().optional(),
     REPOSITORY_PATH: z.string().default(''),
     BRANCH: z.string().default('refs/heads/main'),
     LINE_NOTIFY_VOID_TOKEN: z.string().optional(),
