@@ -107,6 +107,11 @@ async function main() {
     },
   };
 
+  configs.setEffectHandlers({
+    'practice-template': () => runtime.notion.practiceTemplateService.reload(),
+    sesame: () => runtime.sesame.reloadConfiguration(),
+  });
+
   const sessionSecret = 'preview-only-session-secret-with-enough-length';
   const webServer = new WebServerService(runtime, {
     admin: {

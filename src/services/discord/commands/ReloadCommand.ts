@@ -1,24 +1,24 @@
 import { Message } from 'discord.js';
-import { config } from '../../../config';
+import { ConfigEffectError, configService } from '../../../config';
 import { Services } from '../../../types/types';
 import { logger } from '../../../utils/logger';
 
 /**
- * config をリロードする
- * @param message
- * @param args
+ * config を再読込し、Bot のプロフィール、テンプレート、Sesame、リマインダーへ反映する
  */
 export async function handleReloadCommand(message: Message, args: string[], services: Services) {
   try {
-    await config.initializeConfig();
-    const templateResult = await services.notion.practiceTemplateService.reload();
-
-    // セサミの施錠状態のメッセージも更新する
-    services.sesame?.reloadConfiguration();
-
-    message.reply(`config をリロードしました\n${templateResult.message}`);
+    await configService.reload();
   } catch (error) {
-    message.reply('config リロード時にエラーが発生しました: ' + error);
-    logger.error('config リロード時にエラーが発生しました: ' + error);
+    if (error instanceof ConfigEffectError) {
+      await message.reply(error.message);
+      return;
+    }
+    logger.error('config リロード時にエラーが発生しました', { error });
+    await message.reply('config リロード時にエラーが発生しました: ' + error);
+    return;
   }
+
+  const template = services.notion.practiceTemplateService.getLastReloadResult();
+  await message.reply(`config をリロードしました\n${template.message}`);
 }

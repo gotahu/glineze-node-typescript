@@ -51,7 +51,7 @@ export type AdminConsoleRuntime = {
       };
     };
   };
-  sesame?: { isEnabled?(): boolean; reloadConfiguration(): void };
+  sesame?: { isEnabled?(): boolean };
 };
 
 export type DiscordChannelVerification = {
@@ -220,9 +220,7 @@ export class AdminConsoleService {
   }
 
   public async reloadConfig(): Promise<void> {
-    await this.configs.initialize();
-    await this.runtime.notion.practiceTemplateService.reload();
-    this.runtime.sesame?.reloadConfiguration();
+    await this.configs.reload();
   }
 
   public async rotateLoginLink(): Promise<void> {

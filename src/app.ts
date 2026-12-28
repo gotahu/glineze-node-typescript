@@ -46,6 +46,14 @@ export const initializeServices = async () => {
       sesame: sesameService,
     });
 
+    // ログイン直後の /reload でも反映されるよう、起動より先に登録する。
+    configService.setEffectHandlers({
+      'bot-profile': () => updateBotProfile(discordService),
+      'practice-template': () => notionService.practiceTemplateService.reload(),
+      sesame: () => sesameService.reloadConfiguration(),
+      reminder: () => notionService.reloadReminderService(),
+    });
+
     // DiscordService（Client を起動する）
     await discordService.start();
 
@@ -65,13 +73,6 @@ export const initializeServices = async () => {
       discord: discordService,
       sesame: sesameService,
     };
-
-    configService.setEffectHandlers({
-      'bot-profile': () => updateBotProfile(discordService),
-      'practice-template': () => notionService.practiceTemplateService.reload(),
-      sesame: () => sesameService.reloadConfiguration(),
-      reminder: () => notionService.reloadReminderService(),
-    });
 
     const developmentAdminEnabled = env.NODE_ENV === 'development' && !env.ADMIN_ENABLED;
     const adminEnabled = env.ADMIN_ENABLED || developmentAdminEnabled;

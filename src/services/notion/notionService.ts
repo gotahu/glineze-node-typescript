@@ -15,6 +15,7 @@ export class NotionService {
   public practiceTemplateService: PracticeTemplateService;
   public shukinService: ShukinService;
   public reminderService?: ReminderService;
+  private reminderDatabaseId?: string;
 
   constructor() {
     logger.info('NotionService の初期化を開始します。');
@@ -38,6 +39,9 @@ export class NotionService {
 
   public reloadReminderService(): void {
     const databaseId = config.getAllConfigs().get('reminder_databaseid');
+    // ReminderService は二重送信を防ぐ控えを持つため、同じDBなら作り直さない。
+    if (this.reminderService && databaseId === this.reminderDatabaseId) return;
+    this.reminderDatabaseId = databaseId;
     this.reminderService = databaseId ? new ReminderService(this.client, databaseId) : undefined;
   }
 }
