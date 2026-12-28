@@ -1,6 +1,15 @@
 import { EventEmitter } from 'events';
 import { env } from '../env';
 import { LoggerConfig, LogLevel, LogMessage } from '../types/types';
+import { formatLogMetadata, redactSecrets } from './logMetadata';
+
+const KNOWN_SECRETS = [
+  env.DISCORD_BOT_TOKEN,
+  env.DISCORD_RELAY_WEBHOOK,
+  env.NOTION_TOKEN,
+  env.NOTION_AUTOMATION_VERIFICATION_TOKEN,
+  env.ADMIN_AUTH_SECRET,
+];
 
 export class Logger extends EventEmitter {
   private static instance: Logger;
@@ -33,10 +42,16 @@ export class Logger extends EventEmitter {
   ): LogMessage {
     return {
       level,
-      message,
+      message: redactSecrets(message, KNOWN_SECRETS),
       timestamp: new Date(),
       metadata,
     };
+  }
+
+  /** 例外の詳細は標準出力だけに出す。Discord には message だけを送る。 */
+  private formatConsoleLine({ timestamp, message, metadata }: LogMessage): string {
+    const details = redactSecrets(formatLogMetadata(metadata), KNOWN_SECRETS);
+    return `[${timestamp.toISOString()}] ${message}${details}`;
   }
 
   private emitDiscordLog(logMessage: LogMessage): void {
@@ -47,7 +62,7 @@ export class Logger extends EventEmitter {
 
   public async info(message: string, metadata?: Record<string, unknown>): Promise<void> {
     const logMessage = this.formatLogMessage(LogLevel.INFO, message, metadata);
-    console.log(`[${logMessage.timestamp.toISOString()}] ${logMessage.message}`);
+    console.log(this.formatConsoleLine(logMessage));
 
     if (metadata?.debug) {
       this.emitDiscordLog(logMessage);
@@ -58,13 +73,13 @@ export class Logger extends EventEmitter {
     if (!this.config.enableDebugOutput) return;
 
     const logMessage = this.formatLogMessage(LogLevel.DEBUG, message, metadata);
-    console.log(`[${logMessage.timestamp.toISOString()}] ${logMessage.message}`);
+    console.log(this.formatConsoleLine(logMessage));
     this.emitDiscordLog(logMessage);
   }
 
   public async error(message: string, metadata?: Record<string, unknown>): Promise<void> {
     const logMessage = this.formatLogMessage(LogLevel.ERROR, message, metadata);
-    console.error(`[${logMessage.timestamp.toISOString()}] ${logMessage.message}`);
+    console.error(this.formatConsoleLine(logMessage));
 
     this.emitDiscordLog(logMessage);
   }

@@ -167,7 +167,6 @@ export class DiscordService {
       )
       .on('error', (error) => {
         logger.error(`Discord Client エラー: ${error.message}`, { error });
-        console.error('Discord Client エラーの詳細:', error);
       })
       .on('warn', (warning) => {
         void logger.info(`Discord Client 警告: ${warning}`);
@@ -282,8 +281,6 @@ export class DiscordService {
       };
 
       const errorMsg = `Discord BOT のログインに失敗しました: ${errorDetails.message}`;
-      console.error(errorMsg);
-      console.error('エラー詳細:', JSON.stringify(errorDetails, null, 2));
       logger.error(errorMsg, { error: errorDetails });
 
       // より詳細なエラーメッセージを提供

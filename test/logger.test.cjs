@@ -47,3 +47,84 @@ test('forwards debug, opted-in info and error messages to the configured Discord
   const result = checkLogRouting('123456789012345678');
   assert.equal(result.status, 0, result.stderr);
 });
+
+function runLogger(body, env = {}) {
+  const loggerModule = path.resolve('dist/utils/logger.js');
+  const result = spawnSync(
+    globalThis.process.execPath,
+    ['-e', `const { logger } = require(${JSON.stringify(loggerModule)});\n${body}`],
+    {
+      cwd: '/tmp',
+      env: {
+        PATH: globalThis.process.env.PATH,
+        NODE_ENV: 'test',
+        DISCORD_BOT_TOKEN: 'discord-token-value',
+        NOTION_TOKEN: 'notion-token-value',
+        NOTION_CONFIGURATION_DATABASEID: 'test-database-id',
+        DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
+        ...env,
+      },
+      encoding: 'utf8',
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+}
+
+test('prints the stack and the cause chain of errors passed as metadata', () => {
+  const { stderr } = runLogger(`
+    const root = Object.assign(new TypeError('root failure'), { code: 'ECONNRESET', status: 503 });
+    logger.error('failed', { error: new Error('outer failure', { cause: root }) });
+  `);
+
+  assert.match(stderr, /\] failed\n {2}error: Error: outer failure\n\s+at /);
+  assert.match(stderr, /cause: TypeError: root failure\n\s+at /);
+  assert.match(stderr, /\[code=ECONNRESET, status=503\]/);
+});
+
+test('never prints credentials carried by errors or metadata', () => {
+  const { stdout, stderr } = runLogger(`
+    class Response { constructor() { this.body = 'leak-instance'; } }
+    const error = Object.assign(new Error(
+      'GET https://discord.com/api/webhooks/123/leak-webhook?a=leak-query failed with Bearer leak-bearer-value and notion-token-value'
+    ), {
+      config: { headers: { 'x-api-key': 'leak-config' } },
+      requestBody: 'leak-body',
+    });
+    error.cause = { headers: { Authorization: 'leak-cause' }, detail: 'visible detail' };
+    logger.error('discord-token-value rejected', { error, response: new Response(), token: 'leak-key' });
+    logger.info('nested', { request: { cookie: 'leak-cookie', path: '/visible' } });
+  `);
+  const output = stdout + stderr;
+
+  assert.doesNotMatch(output, /leak-|discord-token-value|notion-token-value/);
+  assert.match(output, /visible detail/);
+  assert.match(output, /"path":"\/visible"/);
+  assert.match(output, /response: "?\[Response\]/);
+});
+
+test('survives circular metadata and keeps Discord routing flags out of the output', () => {
+  const { stdout, stderr } = runLogger(`
+    const loop = { name: 'loop' };
+    loop.self = loop;
+    const error = new Error('self');
+    error.cause = error;
+    logger.error('circular', { loop, error, big: 1n });
+    logger.info('flag only', { debug: true });
+  `);
+
+  assert.match(stderr, /\[Circular\]/);
+  assert.match(stdout, /flag only\n$/);
+});
+
+test('forwards only the redacted message to Discord', () => {
+  const { stdout } = runLogger(
+    `
+    logger.on('discordLog', ({ message }) => console.log('FORWARDED ' + JSON.stringify(message)));
+    logger.error('failed with notion-token-value', { error: new Error('detail') });
+  `,
+    { DISCORD_LOG_CHANNEL_ID: '123456789012345678' }
+  );
+
+  assert.equal(stdout, 'FORWARDED "failed with [REDACTED]"\n');
+});

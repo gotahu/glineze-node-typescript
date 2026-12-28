@@ -125,14 +125,14 @@ export const initializeServices = async () => {
       { debug: true }
     );
   } catch (error) {
-    logger.error(`アプリの起動に失敗しました: ${error}`);
+    logger.error(`アプリの起動に失敗しました: ${error}`, { error });
     process.exit(1);
   }
 };
 
 // エラーハンドリング
-process.on('unhandledRejection', (reason, promise) => {
-  logger.error(`Unhandled Rejection at: ${promise}, reason: ${reason}`);
+process.on('unhandledRejection', (reason) => {
+  logger.error(`Unhandled Rejection: ${reason}`, { error: reason });
 });
 
 if (require.main === module) {
