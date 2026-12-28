@@ -5,7 +5,7 @@ const MAX_TEXT_LENGTH = 4_000;
 const MIN_SECRET_LENGTH = 8;
 
 const SENSITIVE_KEY =
-  /(authorization|cookie|token|api[_-]?key|secret|password|credential|private[_-]?key|public[_-]?key|webhook)/i;
+  /(authorization|cookie|token|api[_-]?key|secret|password|credential|private[_-]?key|public[_-]?key|signature|webhook)/i;
 
 const SENSITIVE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
   [/(authorization["']?\s*[:=]\s*["']?(?:Bearer|Basic|Bot)\s+)[^\s"',}]+/gi, `$1${REDACTED}`],

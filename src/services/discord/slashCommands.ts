@@ -668,7 +668,9 @@ export async function handleSlashCommand(
     await handler(adapter.message, args, services);
     if (!adapter.didRespond()) await interaction.editReply('コマンドを実行しました。');
   } catch (error) {
-    logger.error(`スラッシュコマンド ${interaction.commandName} の実行に失敗しました: ${error}`);
+    logger.error(`スラッシュコマンド ${interaction.commandName} の実行に失敗しました: ${error}`, {
+      error,
+    });
     await interaction.editReply('コマンド実行時にエラーが発生しました。管理者に連絡してください。');
   }
 }
