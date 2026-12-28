@@ -100,3 +100,26 @@ test('keeps the draft so that a failed registration can be retried', async (t) =
   assert.equal(attempts, 2);
   assert.match(retried.calls.at(-1)[1].content, /登録しました/);
 });
+
+test('restores the draft without a second reply when the click cannot be acknowledged', async (t) => {
+  t.mock.method(logger, 'error', async () => {});
+  const created = [];
+  const services = createServices(async (draft) => {
+    created.push(draft);
+    return draft;
+  });
+  const customId = await createDraft(services);
+
+  const expired = createClick(customId);
+  expired.interaction.deferUpdate = async () => {
+    throw new Error('Unknown interaction');
+  };
+  assert.equal(await handleReminderButton(expired.interaction, services), true);
+  assert.deepEqual(expired.calls, []);
+  assert.deepEqual(created, []);
+
+  const retried = createClick(customId);
+  await handleReminderButton(retried.interaction, services);
+  assert.equal(created.length, 1);
+  assert.match(retried.calls.at(-1)[1].content, /登録しました/);
+});

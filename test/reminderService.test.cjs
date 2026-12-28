@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { inspect } = require('node:util');
 
 const {
   ReminderService,
@@ -263,4 +264,65 @@ test('skips unreadable Notion rows and reports each of them once', async (t) => 
 
   results = [createPage('broken'), createPage('valid')];
   assert.deepEqual(ids(await repository.findDue(NOW)), ['broken', 'valid']);
+});
+
+test('keeps no message body and limits how many records are retried per tick', async (t) => {
+  let due = Array.from({ length: 12 }, (_, index) => createReminder(`secret-body-${index}`));
+  due = due.map((reminder, index) => ({ ...reminder, pageId: `page-${index}` }));
+  const recorded = [];
+  const { service, discord, sends } = createDispatchSubject(t, {
+    findDue: async () => due,
+    markSent: async ({ pageId }) => {
+      recorded.push(pageId);
+      throw Object.assign(new Error('Notion unavailable'), { status: 503 });
+    },
+  });
+
+  await service.dispatchDue(discord, NOW);
+  assert.equal(sends.length, 12);
+  assert.doesNotMatch(inspect(service.deliveries, { depth: 5 }), /secret-body/);
+
+  due = [];
+  const perTick = [];
+  for (const minute of [1, 1, 1]) {
+    recorded.length = 0;
+    await service.dispatchDue(discord, minutesLater(minute));
+    perTick.push([...recorded]);
+  }
+  assert.deepEqual(
+    perTick.map((pages) => pages.length),
+    [5, 5, 2]
+  );
+  assert.equal(new Set(perTick.flat()).size, 12);
+});
+
+test('gives up recording permanent errors at once and others after a day without resending', async (t) => {
+  for (const [status, attemptsAfterFirst] of [
+    [400, 0],
+    [404, 0],
+    [503, 1],
+  ]) {
+    const reminder = createReminder(`failure-${status}`);
+    let attempts = 0;
+    const { service, discord, sends, errors } = createDispatchSubject(t, {
+      findDue: async () => [reminder],
+      findStaleProcessing: async () => [reminder],
+      markSent: async () => {
+        attempts++;
+        throw Object.assign(new Error('rejected'), { status });
+      },
+    });
+
+    await service.dispatchDue(discord, NOW);
+    await service.dispatchDue(discord, minutesLater(29));
+    assert.equal(attempts, 1 + attemptsAfterFirst);
+
+    await service.dispatchDue(discord, minutesLater(24 * 60));
+    await service.dispatchDue(discord, minutesLater(25 * 60));
+    assert.equal(attempts, 1 + attemptsAfterFirst * 2);
+    assert.equal(service.deliveries.size, 0);
+    assert.deepEqual(sends, [reminder.pageId]);
+    assert.ok(errors.mock.calls.some(({ arguments: [message] }) => /あきらめました/.test(message)));
+    errors.mock.restore();
+  }
 });

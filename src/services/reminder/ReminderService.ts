@@ -8,19 +8,31 @@ const JST = 'Asia/Tokyo';
 const MAX_FUTURE_MS = 365 * 24 * 60 * 60 * 1000;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000];
 const MAX_RECORD_RETRY_DELAY_MS = 60 * 60_000;
-/** Notion の検索結果に更新が反映されるまで、送信済みであることを覚えておく時間。 */
+const MAX_RECORD_RETRIES_PER_TICK = 5;
+const RECORD_GIVE_UP_MS = 24 * 60 * 60_000;
+/**
+ * 送信済みであることを覚えておく時間。予定から30分を過ぎた予定は再送されないため、
+ * それより長ければ、記録をあきらめた場合や検索結果の反映が遅れた場合も二重送信にならない。
+ */
 const DELIVERY_RETENTION_MS = 60 * 60_000;
 
-/** Discord への送信が完了したリマインダー。 */
-type Delivery = {
-  reminder: Reminder;
+/** 送信は済んだが、Notion に記録できていない内容。本文などは持たない。 */
+type UnrecordedDelivery = {
+  attempts: number;
   messageId: string;
-  sentAt: Date;
   warning?: string;
-  recorded: boolean;
-  recordFailures?: number;
-  nextRecordAt?: Date;
+  failures: number;
+  nextRecordAt: Date;
 };
+
+/** Discord への送信が完了したリマインダー。記録済み、または記録をあきらめたら unrecorded を消す。 */
+type Delivery = { sentAt: Date; unrecorded?: UnrecordedDelivery };
+
+/** ページの削除や項目の不一致など、待っても成功しない Notion のエラー。 */
+function isPermanentRecordError(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null | undefined)?.status;
+  return status === 400 || status === 404;
+}
 
 export function parseJstDateTime(value: string, now = new Date()): Date | undefined {
   const normalized = value
@@ -126,14 +138,9 @@ export class ReminderService {
     );
     if (!locked) return;
 
-    let delivery: Delivery;
+    let sent: Awaited<ReturnType<typeof this.send>>;
     try {
-      delivery = {
-        reminder,
-        sentAt: now,
-        recorded: false,
-        ...(await this.send(discord, reminder)),
-      };
+      sent = await this.send(discord, reminder);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const retryDelay = RETRY_DELAYS_MS[reminder.attempts];
@@ -146,14 +153,18 @@ export class ReminderService {
     }
 
     // ここから先の失敗は記録だけの問題なので、再送の対象に戻さない。
-    this.deliveries.set(reminder.pageId, delivery);
-    await this.recordDelivery(delivery, now);
+    const { pageId, attempts } = reminder;
+    this.deliveries.set(pageId, {
+      sentAt: now,
+      unrecorded: { attempts, ...sent, failures: 0, nextRecordAt: now },
+    });
+    await this.recordDelivery(pageId, now);
   }
 
   private async send(
     discord: DiscordClient,
     reminder: Reminder
-  ): Promise<Pick<Delivery, 'messageId' | 'warning'>> {
+  ): Promise<Pick<UnrecordedDelivery, 'messageId' | 'warning'>> {
     const channel = await discord.channels.fetch(reminder.destinationId);
     if (!channel?.isSendable() || !('guild' in channel)) {
       throw new Error('通知先チャンネルまたはスレッドへ送信できません。');
@@ -182,30 +193,50 @@ export class ReminderService {
     return { messageId: sent.id, warning };
   }
 
-  private async recordDelivery(delivery: Delivery, now: Date): Promise<void> {
-    const { reminder, messageId, sentAt, warning } = delivery;
+  private async recordDelivery(pageId: string, now: Date): Promise<void> {
+    const delivery = this.deliveries.get(pageId);
+    const unrecorded = delivery?.unrecorded;
+    if (!delivery || !unrecorded) return;
+    const { attempts, messageId, warning } = unrecorded;
+
     try {
-      await this.repository.markSent(reminder, messageId, sentAt, warning);
-      delivery.recorded = true;
+      await this.repository.markSent({ pageId, attempts }, messageId, delivery.sentAt, warning);
+      delivery.unrecorded = undefined;
     } catch (error) {
-      const failures = (delivery.recordFailures ?? 0) + 1;
-      const delay = Math.min(60_000 * 2 ** (failures - 1), MAX_RECORD_RETRY_DELAY_MS);
-      delivery.recordFailures = failures;
-      delivery.nextRecordAt = new Date(now.getTime() + delay);
+      if (
+        isPermanentRecordError(error) ||
+        now.getTime() - delivery.sentAt.getTime() >= RECORD_GIVE_UP_MS
+      ) {
+        delivery.unrecorded = undefined;
+        logger.error(
+          `リマインダー ${pageId} は送信済みですが、記録をあきらめました。Notion の状態を確認してください（メッセージID: ${messageId}）`,
+          { error }
+        );
+        return;
+      }
+      const delay = Math.min(60_000 * 2 ** unrecorded.failures, MAX_RECORD_RETRY_DELAY_MS);
+      unrecorded.failures++;
+      unrecorded.nextRecordAt = new Date(now.getTime() + delay);
       logger.error(
-        `リマインダー ${reminder.pageId} は送信済みですが、記録に失敗しました。再送せず、記録だけを再試行します`,
+        `リマインダー ${pageId} は送信済みですが、記録に失敗しました。再送せず、記録だけを再試行します`,
         { error }
       );
     }
   }
 
   private async retryUnrecordedDeliveries(now: Date): Promise<void> {
-    for (const [pageId, delivery] of this.deliveries) {
-      if (!delivery.recorded) {
-        if (!delivery.nextRecordAt || delivery.nextRecordAt <= now) {
-          await this.recordDelivery(delivery, now);
-        }
-      } else if (now.getTime() - delivery.sentAt.getTime() > DELIVERY_RETENTION_MS) {
+    const due = [...this.deliveries]
+      .flatMap(([pageId, { unrecorded }]) =>
+        unrecorded && unrecorded.nextRecordAt <= now
+          ? [{ pageId, at: unrecorded.nextRecordAt.getTime() }]
+          : []
+      )
+      .sort((left, right) => left.at - right.at)
+      .slice(0, MAX_RECORD_RETRIES_PER_TICK);
+    for (const { pageId } of due) await this.recordDelivery(pageId, now);
+
+    for (const [pageId, { sentAt, unrecorded }] of this.deliveries) {
+      if (!unrecorded && now.getTime() - sentAt.getTime() > DELIVERY_RETENTION_MS) {
         this.deliveries.delete(pageId);
       }
     }

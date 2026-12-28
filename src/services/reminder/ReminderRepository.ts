@@ -140,7 +140,7 @@ export class ReminderRepository {
   }
 
   public async markSent(
-    reminder: Reminder,
+    reminder: Pick<Reminder, 'pageId' | 'attempts'>,
     messageId: string,
     now: Date,
     warning?: string

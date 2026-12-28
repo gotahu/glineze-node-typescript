@@ -161,13 +161,23 @@ export async function handleReminderButton(
     // 連打による二重登録を防ぐため、最初の await より前に下書きを取り除く。
     drafts.delete(draftId);
     submittedDrafts.set(draftId, draft.expiresAt);
-    let reminder: Reminder;
-    try {
-      await interaction.deferUpdate();
-      reminder = await service(services).create(draft);
-    } catch (error) {
+    const restoreDraft = () => {
       drafts.set(draftId, draft);
       submittedDrafts.delete(draftId);
+    };
+    try {
+      await interaction.deferUpdate();
+    } catch (error) {
+      // 応答できない操作には editReply も使えない。下書きを戻し、押し直せるようにする。
+      restoreDraft();
+      logger.error('リマインダー登録の操作に応答できませんでした', { error });
+      return true;
+    }
+    let reminder: Reminder;
+    try {
+      reminder = await service(services).create(draft);
+    } catch (error) {
+      restoreDraft();
       logger.error('リマインダーの登録に失敗しました', { error });
       const { content, components } = confirmPayload(draft);
       await interaction.editReply({
