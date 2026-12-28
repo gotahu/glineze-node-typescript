@@ -143,7 +143,8 @@ test('updates the single Notion code block after validating placeholders', async
   const service = new PracticeTemplateService(client);
   await service.reload();
 
-  await service.updateTemplate('練習日: {{dateLabel}}\n場所: {{placeText}}');
+  const shown = { expectedPageId: 'template-page' };
+  await service.updateTemplate('練習日: {{dateLabel}}\n場所: {{placeText}}', shown);
   assert.equal(updates.length, 1);
   assert.equal(updates[0].block_id, 'template-code-block');
   assert.equal(
@@ -152,6 +153,71 @@ test('updates the single Notion code block after validating placeholders', async
   );
   assert.equal(service.getTemplatePreview(), '練習日: {{dateLabel}}\n場所: {{placeText}}');
 
-  await assert.rejects(service.updateTemplate('壊れた {{unknown}}'), /未対応のプレースホルダー/);
+  await assert.rejects(
+    service.updateTemplate('壊れた {{unknown}}', shown),
+    /未対応のプレースホルダー/
+  );
   assert.equal(updates.length, 1);
+});
+
+test('never writes a body to a page other than the one it was displayed from', async () => {
+  const updates = [];
+  let onList = async () => {};
+  let onUpdate = async () => {};
+  const client = {
+    blocks: {
+      children: {
+        list: async ({ block_id }) => {
+          await onList();
+          const code = { rich_text: [text(`${block_id} の本文`)] };
+          return {
+            results: [{ object: 'block', id: `${block_id}-code`, type: 'code', code }],
+            has_more: false,
+            next_cursor: null,
+          };
+        },
+      },
+      update: async (input) => {
+        updates.push(input.block_id);
+        await onUpdate();
+      },
+    },
+  };
+  const service = new PracticeTemplateService(client);
+  const select = (pageId) => config.notionConfigs.set(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY, pageId);
+  const once = (action) => {
+    let done = false;
+    return async () => {
+      if (done) return;
+      done = true;
+      await action();
+    };
+  };
+  const save = () => service.updateTemplate('編集した本文', { expectedPageId: 'page-a' });
+  const changed = { name: 'PracticeTemplatePageChangedError' };
+
+  select('page-a');
+  await service.reload();
+  select('page-b');
+  await assert.rejects(save(), changed, 'configured page changed but not loaded yet');
+  await service.reload();
+  await assert.rejects(save(), changed, 'another page is configured and loaded');
+  select('page-a');
+  await assert.rejects(save(), changed, 'the loaded body still belongs to another page');
+
+  await service.reload();
+  onList = once(async () => select('page-b'));
+  await assert.rejects(save(), changed, 'the page changed right before writing');
+  assert.deepEqual(updates, []);
+
+  select('page-a');
+  await service.reload();
+  onUpdate = once(async () => {
+    select('page-b');
+    await service.reload();
+  });
+  await save();
+  assert.deepEqual(updates, ['page-a-code']);
+  assert.equal(service.getTemplatePreview(), 'page-b の本文', 'keeps the newly loaded body');
+  assert.equal(service.getStatus().pageId, 'page-b');
 });

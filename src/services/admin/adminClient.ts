@@ -271,12 +271,15 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     );
   }
 
-  function restoreUnsavedValues(data) {
+  function restoreUnsavedValues(data, editedNames) {
+    if (editedNames.has('practice_template_body')) {
+      // 編集中の本文は、表示元のページと組で戻す。
+      const pageId = document.querySelector('[name="practice_template_page_id"]');
+      if (pageId) pageId.value = data.get('practice_template_page_id') || '';
+    }
     for (const [name, value] of data.entries()) {
-      if (typeof value !== 'string' || name === '_csrf' || name === '_verify') continue;
-      const field = document.querySelector(
-        '.setting-row [name="' + CSS.escape(name) + '"]:not([type="hidden"])'
-      );
+      if (typeof value !== 'string' || !editedNames.has(name)) continue;
+      const field = findSettingField(name);
       if (field && 'value' in field && field.type !== 'password') {
         restoreSettingFieldValue(field, value);
       }
@@ -449,9 +452,13 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
       if (typeof value === 'string') body.append(name, value);
     }
     const hadUnsavedChanges = !document.querySelector('[data-save-dock]')?.hidden;
-    const initialFieldValues = new Map(
+    // 触っていない項目は、新しく届いた値をそのまま使う。
+    const editedInitialValues = new Map(
       getSettingFields(form)
-        .filter((field) => field.getAttribute('name'))
+        .filter(
+          (field) =>
+            field.getAttribute('name') && getSettingFieldValue(field) !== field.dataset.initialValue
+        )
         .map((field) => [
           field.getAttribute('name'),
           field.dataset.initialValue ?? getSettingFieldValue(field),
@@ -483,12 +490,14 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
           initializeSettingsForm(nextSettingsForm);
           const settingsSaved = savesAllSettings && response.ok;
           if (!settingsSaved) {
-            for (const [name, initialValue] of initialFieldValues) {
+            for (const [name, initialValue] of editedInitialValues) {
               const field = findSettingField(name);
               if (field) field.dataset.initialValue = initialValue;
             }
           }
-          if (!savesAllSettings && hadUnsavedChanges) restoreUnsavedValues(data);
+          if (!savesAllSettings && hadUnsavedChanges) {
+            restoreUnsavedValues(data, editedInitialValues);
+          }
           if (!settingsSaved) {
             for (const name of editingFieldNames) {
               const field = findSettingField(name);

@@ -20,6 +20,7 @@ import {
   AdminConsoleService,
   AdminOperationError,
   AdminTemplateSaveError,
+  PracticeTemplateSubmission,
 } from './adminConsoleService';
 import { AdminLoginLinkService } from './adminLoginLinkService';
 import { AdminLoginTokenService } from './adminLoginTokenService';
@@ -56,6 +57,7 @@ const CATEGORY_TITLES: Record<ConfigCategory, string> = {
   sesame: 'Sesame 設定',
 };
 const PRACTICE_TEMPLATE_BODY_FIELD = 'practice_template_body';
+const PRACTICE_TEMPLATE_PAGE_ID_FIELD = 'practice_template_page_id';
 
 export function createAdminRouter(options: AdminRouterOptions): Router {
   const router = Router();
@@ -207,13 +209,13 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
 
   router.post('/settings', async (req, res) => {
     const input = bodyWithoutCsrf(req.body);
-    const practiceTemplateBody = input[PRACTICE_TEMPLATE_BODY_FIELD];
+    const body = input[PRACTICE_TEMPLATE_BODY_FIELD];
+    const pageId = input[PRACTICE_TEMPLATE_PAGE_ID_FIELD];
     delete input[PRACTICE_TEMPLATE_BODY_FIELD];
+    delete input[PRACTICE_TEMPLATE_PAGE_ID_FIELD];
+    const practiceTemplate = typeof body === 'string' ? { body, pageId } : undefined;
     try {
-      const updatedKeys = await options.consoleService.updateAllSettings(
-        input,
-        practiceTemplateBody
-      );
+      const updatedKeys = await options.consoleService.updateAllSettings(input, practiceTemplate);
       logger.info(
         `管理画面から設定を保存しました: ${updatedKeys.join(', ') || '設定の変更なし'}（actor: notion-admin-session）`
       );
@@ -222,12 +224,8 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
       const status = settingsErrorStatus(error);
       renderAllSettingsPage(req, res, options.consoleService, status, safeAdminError(error), {
         fieldErrors: error instanceof ConfigValidationError ? { [error.key]: error.message } : {},
-        submittedInput: {
-          ...input,
-          ...(typeof practiceTemplateBody === 'string'
-            ? { [PRACTICE_TEMPLATE_BODY_FIELD]: practiceTemplateBody }
-            : {}),
-        },
+        submittedInput: input,
+        submittedPracticeTemplate: practiceTemplate,
       });
     }
   });
@@ -444,6 +442,7 @@ type SettingsPageState = {
   category?: ConfigCategory;
   fieldErrors?: Readonly<Record<string, string>>;
   submittedInput?: Readonly<Record<string, string>>;
+  submittedPracticeTemplate?: PracticeTemplateSubmission;
   channelChecks?: Readonly<Record<string, { ok: boolean; message: string }>>;
 };
 
@@ -479,7 +478,11 @@ function renderAllSettingsPage(
   const errors = state?.fieldErrors ?? {};
   const channelChecks = state?.channelChecks ?? {};
   const practiceTemplate = consoleService.getPracticeTemplate();
-  const submittedPracticeTemplate = state?.submittedInput?.[PRACTICE_TEMPLATE_BODY_FIELD];
+  // 編集中の本文は表示元のページと組で戻す。今のページと組にすると、次の保存で上書きしてしまう。
+  const displayedTemplate = state?.submittedPracticeTemplate ?? {
+    body: practiceTemplate.preview,
+    pageId: practiceTemplate.status.pageId,
+  };
   const content = renderAllSettings({
     practiceDestination: renderSettingsForm(
       'notifications',
@@ -491,10 +494,8 @@ function renderAllSettingsPage(
     practiceTemplate: renderPracticeTemplate(
       {
         ...practiceTemplate,
-        preview:
-          typeof submittedPracticeTemplate === 'string'
-            ? submittedPracticeTemplate
-            : practiceTemplate.preview,
+        preview: displayedTemplate.body,
+        pageId: displayedTemplate.pageId,
       },
       templateFields,
       csrfToken,

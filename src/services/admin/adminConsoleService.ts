@@ -12,11 +12,13 @@ import { env } from '../../env';
 import {
   AVAILABLE_PLACEHOLDERS,
   PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY,
+  PracticeTemplatePageChangedError,
   PracticeTemplateReloadResult,
 } from '../notion/practiceTemplateService';
 import { areUUIDsEqual } from '../../utils/notionUtils';
 import { AdminLoginLinkService } from './adminLoginLinkService';
 
+const PRACTICE_TEMPLATE_BODY_LABEL = '練習連絡の本文';
 const NOTHING_SUBMITTED = '変更する設定を入力してください。';
 
 export type AdminSettingField = {
@@ -37,7 +39,17 @@ type PracticeTemplateAdminService = {
   /** 保存できない本文なら例外を投げる。 */
   validateTemplate(template: string): void;
   reload(): Promise<PracticeTemplateReloadResult>;
-  updateTemplate(template: string): Promise<PracticeTemplateReloadResult>;
+  updateTemplate(
+    template: string,
+    options: { expectedPageId: string }
+  ): Promise<PracticeTemplateReloadResult>;
+};
+
+/** 画面から届いた練習連絡の本文。 */
+export type PracticeTemplateSubmission = {
+  body: string;
+  /** 本文の表示元のページ。組み込みの本文を表示していたときは空になる。 */
+  pageId?: string;
 };
 
 export type AdminConsoleRuntime = {
@@ -123,24 +135,27 @@ export class AdminConsoleService {
   /**
    * 設定と練習連絡の本文をまとめて保存する。
    * 本文の不備で設定だけが保存されることのないよう、書き込む前に両方を確かめる。
-   * @returns 書き込んだ設定のキー
+   * @returns 書き込んだ項目。設定はキー、本文は「練習連絡の本文」で表す
    */
   public async updateAllSettings(
     input: Readonly<Record<string, string>>,
-    practiceTemplateBody?: string
+    practiceTemplate?: PracticeTemplateSubmission
   ): Promise<string[]> {
     const submitted = this.collectSubmitted(input);
-    if (submitted.size === 0 && practiceTemplateBody === undefined) {
+    if (submitted.size === 0 && practiceTemplate === undefined) {
       throw new AdminOperationError(NOTHING_SUBMITTED);
     }
 
     const updates = this.withoutUnchanged(submitted);
-    const template =
-      practiceTemplateBody === undefined ? undefined : toLineFeeds(practiceTemplateBody);
+    const template = practiceTemplate && toLineFeeds(practiceTemplate.body);
     if (template === undefined || !this.isPracticeTemplateChanged(template)) {
       return this.configs.updateMany(updates);
     }
-    this.assertPracticeTemplateSavable(template, updates[PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY]);
+    const expectedPageId = this.assertPracticeTemplateSavable(
+      template,
+      practiceTemplate?.pageId,
+      updates[PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY]
+    );
 
     // 反映だけに失敗したときは設定を保存できているので、本文の保存は続ける。
     let effectError: ConfigEffectError | undefined;
@@ -152,12 +167,17 @@ export class AdminConsoleService {
       effectError = error;
     }
     try {
-      await this.updatePracticeTemplate(template);
+      await this.runtime.notion.practiceTemplateService.updateTemplate(template, {
+        expectedPageId,
+      });
     } catch (error) {
       throw new AdminTemplateSaveError(
         [
           effectError?.message ?? (updatedKeys.length > 0 ? 'ほかの設定は保存しました。' : ''),
-          '練習連絡の本文は保存できませんでした。テンプレートページの構成と共有設定を確認してください。',
+          '練習連絡の本文は保存できませんでした。',
+          error instanceof PracticeTemplatePageChangedError
+            ? error.message
+            : 'テンプレートページの構成と共有設定を確認してください。',
         ]
           .filter(Boolean)
           .join(' '),
@@ -165,7 +185,7 @@ export class AdminConsoleService {
       );
     }
     if (effectError) throw effectError;
-    return updatedKeys;
+    return [...updatedKeys, PRACTICE_TEMPLATE_BODY_LABEL];
   }
 
   /** 入力のうち、保存の対象になるものを取り出す。空欄の秘密値と、未設定のまま空の項目は除く。 */
@@ -196,8 +216,15 @@ export class AdminConsoleService {
     return template !== toLineFeeds(current);
   }
 
-  /** 本文を保存してよいか、何も書き込まないうちに確かめる。 */
-  private assertPracticeTemplateSavable(template: string, submittedPageId?: string): void {
+  /**
+   * 本文を保存してよいか、何も書き込まないうちに確かめる。
+   * @returns 本文を書き込むページ
+   */
+  private assertPracticeTemplateSavable(
+    template: string,
+    displayedPageId?: string,
+    submittedPageId?: string
+  ): string {
     try {
       this.runtime.notion.practiceTemplateService.validateTemplate(template);
     } catch (error) {
@@ -224,6 +251,11 @@ export class AdminConsoleService {
         '設定中のテンプレートページから本文を読み込めていないため、上書きを防ぐために保存を中止しました。テンプレートを再読込してから編集してください。'
       );
     }
+    // 別のタブでページを変えて読込まで済んでいても、この画面の本文は変更前のページのもの。
+    if (!displayedPageId || !areUUIDsEqual(displayedPageId, currentPageId)) {
+      throw new AdminOperationError(new PracticeTemplatePageChangedError().message);
+    }
+    return displayedPageId;
   }
 
   public getPracticeTemplate() {
@@ -239,13 +271,6 @@ export class AdminConsoleService {
     const result = await this.runtime.notion.practiceTemplateService.reload();
     if (!result.updated) throw new AdminOperationError(result.message);
     return result;
-  }
-
-  public updatePracticeTemplate(template: string): Promise<PracticeTemplateReloadResult> {
-    if (!this.isPracticeTemplateChanged(toLineFeeds(template))) {
-      return Promise.resolve(this.runtime.notion.practiceTemplateService.getStatus());
-    }
-    return this.runtime.notion.practiceTemplateService.updateTemplate(template);
   }
 
   public async verifyDiscordChannel(

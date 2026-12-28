@@ -24,6 +24,7 @@ async function createSubject(t) {
     sesame_enabled: 'false',
   };
   const operations = [];
+  const template = { pageId: 'page-a', body: 'Aの本文' };
   const failures = [];
   const field = (key, extra = {}) => ({
     key,
@@ -47,8 +48,8 @@ async function createSubject(t) {
       return [];
     },
     getPracticeTemplate: () => ({
-      status: { message: 'テスト' },
-      preview: '本文',
+      status: { message: 'テスト', pageId: template.pageId },
+      preview: template.body,
       placeholders: [],
     }),
     getSystemStatus: () => ({ nodeEnv: 'test' }),
@@ -61,8 +62,8 @@ async function createSubject(t) {
       operations.push(['verify-notion', key, value]);
       return { id: value, name: 'テストDB' };
     },
-    updateAllSettings: async (input, practiceTemplateBody) => {
-      operations.push(['save', input, practiceTemplateBody]);
+    updateAllSettings: async (input, practiceTemplate) => {
+      operations.push(['save', input, practiceTemplate]);
       if (failures.length > 0) throw new AdminOperationError(failures.shift());
       Object.assign(values, input);
       return Object.keys(input);
@@ -112,7 +113,7 @@ async function createSubject(t) {
     }
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { page, origin, documents, operations, values, failures };
+  return { page, origin, documents, operations, values, template, failures };
 }
 
 async function edit(page, key, value) {
@@ -275,4 +276,43 @@ test('resubmitting after a rejected save still sends the changed toggle', async 
     { countdown_title: '不正な題', sesame_enabled: 'true' },
     { countdown_title: '直した題', sesame_enabled: 'true' },
   ]);
+});
+
+test('an edited template body stays paired with the page it was displayed from', async (t) => {
+  const { page, origin, operations, template, failures } = await createSubject(t);
+  const reload = async () => {
+    await page.evaluate(() => {
+      globalThis.formBeforeAction = globalThis.document.getElementById('settings-form');
+    });
+    await page.locator('[formaction="/admin/actions/reload-template"]').click();
+    await page.waitForFunction(
+      () => globalThis.formBeforeAction !== globalThis.document.getElementById('settings-form')
+    );
+  };
+  const body = page.locator('#practice-template-body');
+  const pageId = page.locator('[name="practice_template_page_id"]');
+  await page.goto(`${origin}/admin/settings`);
+  await edit(page, 'countdown_title', '未保存');
+
+  // 本文に触れていなければ、再読込した新しいページの本文を表示する。
+  Object.assign(template, { pageId: 'page-b', body: 'Bの本文' });
+  await reload();
+  assert.equal(await body.inputValue(), 'Bの本文');
+  assert.equal(await pageId.inputValue(), 'page-b');
+  assert.equal(await page.locator('#setting-countdown_title').inputValue(), '未保存');
+
+  await edit(page, 'practice_template_body', 'Bを編集');
+  Object.assign(template, { pageId: 'page-c', body: 'Cの本文' });
+  await reload();
+  assert.equal(await body.inputValue(), 'Bを編集');
+  assert.equal(await pageId.inputValue(), 'page-b');
+
+  operations.length = 0;
+  failures.push('ページが変更されました。');
+  await page.locator('[data-save-button]').click();
+  await page.getByText('ページが変更されました。').waitFor();
+  await page.locator('[data-save-button]').click();
+  await waitForSaved(page);
+  const expected = ['save', { countdown_title: '未保存' }, { body: 'Bを編集', pageId: 'page-b' }];
+  assert.deepEqual(operations, [expected, expected]);
 });

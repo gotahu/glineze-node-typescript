@@ -357,6 +357,8 @@ export function renderPracticeTemplate(
   data: {
     status: { message: string };
     preview: string;
+    /** preview の表示元のページ。 */
+    pageId?: string;
     placeholders: string[];
   },
   fields: AdminSettingField[],
@@ -391,6 +393,7 @@ export function renderPracticeTemplate(
             <button type="button" class="placeholder-chip" data-insert-placeholder="{{<%= item.value %>}}" data-target="practice-template-body" disabled><%= item.label %> <code>{{<%= item.value %>}}</code></button>
           <% }) %>
         </div>
+        <input type="hidden" name="practice_template_page_id" value="<%= it.data.pageId ?? '' %>">
         <div class="control-line">
           <textarea id="practice-template-body" name="practice_template_body" aria-describedby="practice-template-description" data-valid-placeholders="<%= it.data.placeholders.join(',') %>" maxlength="20000" required readonly><%= it.data.preview %></textarea>
           <button type="button" class="button compact secondary field-edit-button" data-edit-field aria-controls="practice-template-body" aria-label="通知本文を編集" aria-pressed="false"><i class="ti ti-pencil" aria-hidden="true"></i><span>編集</span></button>
