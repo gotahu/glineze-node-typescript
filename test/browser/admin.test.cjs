@@ -24,6 +24,7 @@ async function createSubject(t) {
     sesame_enabled: 'false',
   };
   const operations = [];
+  const failures = [];
   const field = (key, extra = {}) => ({
     key,
     label: key,
@@ -62,6 +63,7 @@ async function createSubject(t) {
     },
     updateAllSettings: async (input, practiceTemplateBody) => {
       operations.push(['save', input, practiceTemplateBody]);
+      if (failures.length > 0) throw new AdminOperationError(failures.shift());
       Object.assign(values, input);
       return Object.keys(input);
     },
@@ -110,7 +112,7 @@ async function createSubject(t) {
     }
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { page, origin, documents, operations, values };
+  return { page, origin, documents, operations, values, failures };
 }
 
 async function edit(page, key, value) {
@@ -252,4 +254,25 @@ test('repeated submit events while saving send a single POST', async (t) => {
   await waitForSaved(page);
   assert.equal(operations.filter(([name]) => name === 'save').length, 1);
   assert.equal(documents.length, 1);
+});
+
+test('resubmitting after a rejected save still sends the changed toggle', async (t) => {
+  const { page, origin, operations, failures } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  await page.locator('#setting-sesame_enabled').check();
+  await edit(page, 'countdown_title', '不正な題');
+  failures.push('題を確認してください。');
+  await page.locator('[data-save-button]').click();
+  await page.getByText('題を確認してください。').waitFor();
+  assert.equal(await page.locator('#setting-sesame_enabled').isChecked(), true);
+
+  await page.locator('#setting-countdown_title').fill('直した題');
+  await page.locator('[data-save-button]').click();
+  await waitForSaved(page);
+
+  const saves = operations.map(([, input]) => ({ ...input }));
+  assert.deepEqual(saves, [
+    { countdown_title: '不正な題', sesame_enabled: 'true' },
+    { countdown_title: '直した題', sesame_enabled: 'true' },
+  ]);
 });

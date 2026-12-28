@@ -264,6 +264,13 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     updateSaveDock(form);
   }
 
+  function findSettingField(name) {
+    // 真偽値の項目には、同じ名前の hidden 入力がある。
+    return document.querySelector(
+      '.setting-row [name="' + CSS.escape(name) + '"]:not([type="hidden"])'
+    );
+  }
+
   function restoreUnsavedValues(data) {
     for (const [name, value] of data.entries()) {
       if (typeof value !== 'string' || name === '_csrf' || name === '_verify') continue;
@@ -477,14 +484,14 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
           const settingsSaved = savesAllSettings && response.ok;
           if (!settingsSaved) {
             for (const [name, initialValue] of initialFieldValues) {
-              const field = nextSettingsForm.querySelector('[name="' + CSS.escape(name) + '"]');
+              const field = findSettingField(name);
               if (field) field.dataset.initialValue = initialValue;
             }
           }
           if (!savesAllSettings && hadUnsavedChanges) restoreUnsavedValues(data);
           if (!settingsSaved) {
             for (const name of editingFieldNames) {
-              const field = nextSettingsForm.querySelector('[name="' + CSS.escape(name) + '"]');
+              const field = findSettingField(name);
               const row = field?.closest('.setting-row');
               if (row) setFieldEditing(row, true);
             }
