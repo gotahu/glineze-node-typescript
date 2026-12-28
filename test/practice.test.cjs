@@ -7,6 +7,7 @@ const {
   notifyPractice,
   remindPracticesToChannel,
 } = require('../dist/services/notion/practiceFunctions.js');
+const { logger } = require('../dist/utils/logger.js');
 const queryUtils = require('../dist/utils/notion/queryUtils.js');
 const propertyUtils = require('../dist/utils/notion/propertyUtils.js');
 
@@ -122,7 +123,7 @@ test('sends all practice announcement texts to the requested channel', async () 
   });
 
   assert.deepEqual(sends, [{ messages: ['連絡A', '連絡B'], channelId: 'practice-channel' }]);
-  assert.deepEqual(result, { practiceCount: 2, sentCount: 2 });
+  assert.deepEqual(result, { practiceCount: 2, sentCount: 2, failedCount: 0 });
 });
 
 test('does not send when there is no practice to announce', async () => {
@@ -140,7 +141,7 @@ test('does not send when there is no practice to announce', async () => {
     daysFromToday: 1,
   });
 
-  assert.deepEqual(result, { practiceCount: 0, sentCount: 0 });
+  assert.deepEqual(result, { practiceCount: 0, sentCount: 0, failedCount: 0 });
 });
 
 test('does not send a failure-looking message when practice announcement text is empty', async () => {
@@ -158,7 +159,7 @@ test('does not send a failure-looking message when practice announcement text is
     daysFromToday: 1,
   });
 
-  assert.deepEqual(result, { practiceCount: 1, sentCount: 0 });
+  assert.deepEqual(result, { practiceCount: 1, sentCount: 0, failedCount: 0 });
 });
 
 const practiceA = {
@@ -190,7 +191,7 @@ function createReminderSubject(t, { facilities, practices, send = async () => {}
     notion: {
       client: {},
       practiceService: {
-        retrievePracticesForRelativeDay: async (days) => {
+        findPracticesForRelativeDay: async (days) => {
           requestedDays.push(days);
           return practices(days);
         },
@@ -247,6 +248,97 @@ test('queries practices once per reminder day and ignores duplicated facilities'
   assert.deepEqual(requestedDays, [7]);
   assert.equal(sends.length, 2);
   assert.equal(result.invalidFacilityCount, 1);
+});
+
+test('accepts only non-negative integers as reminder days', async (t) => {
+  const { services, requestedDays } = createReminderSubject(t, {
+    facilities: [
+      ['ホールA', ' 0 '],
+      ['ホールB', '-3'],
+      ['ホールC', '7, 14'],
+      ['ホールD', '7日前'],
+      ['ホールE', '1.5'],
+      ['ホールF', '99999999999'],
+    ],
+    practices: () => [],
+  });
+
+  const result = await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.deepEqual(requestedDays, [0]);
+  assert.equal(result.invalidFacilityCount, 5);
+});
+
+test('identifies practices by page ID when their URLs are not unique', async (t) => {
+  const { services, sends } = createReminderSubject(t, {
+    facilities: [['ホールA', '7']],
+    practices: () => [
+      { ...practiceA, id: 'practice-1' },
+      { ...practiceA, id: 'practice-2', title: '練習A2' },
+    ],
+  });
+
+  await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.equal(sends.length, 2);
+});
+
+/** 「長い練習」だけ連絡文が2,000文字を超える、同じ日の練習2件。 */
+function createOversizedSubject(t) {
+  config.notionConfigs.set('practice_databaseid', 'practice-db');
+  config.notionConfigs.set('facility_databaseid', 'facility-db');
+  const pages = ['長い練習', '普通の練習'].map((title) => ({
+    id: title,
+    url: `https://example.com/${title}`,
+    properties: {
+      タイトル: { type: 'title', title: [{ plain_text: title }] },
+      練習内容: {
+        type: 'rich_text',
+        rich_text: [{ plain_text: title === '長い練習' ? 'あ'.repeat(2_000) : '全曲' }],
+      },
+    },
+  }));
+  const place = { properties: { タイトル: { type: 'title', title: [{ plain_text: 'ホールA' }] } } };
+  const facility = { values: { タイトル: 'ホールA', リマインド: '1' } };
+  patchNotionUtilities(t, {
+    query: async (_client, databaseId) => (databaseId === 'practice-db' ? pages : [facility]),
+    getString: (page, key) =>
+      page.values
+        ? page.values[key]
+        : (page.properties[key]?.title ?? page.properties[key]?.rich_text)?.[0].plain_text,
+    getRelation: async () => [place],
+  });
+  const sends = [];
+  return {
+    sends,
+    services: {
+      notion: { client: {}, practiceService: new PracticeService({}) },
+      discord: { sendStringsToChannel: async (messages) => sends.push(...messages) },
+    },
+  };
+}
+
+test('sends the other announcements when one exceeds the message limit', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const { services, sends } = createOversizedSubject(t);
+
+  const result = await notifyPractice(services, { channelId: 'channel', daysFromToday: 1 });
+
+  assert.deepEqual(result, { practiceCount: 2, sentCount: 1, failedCount: 1 });
+  assert.equal(sends.length, 1);
+  assert.match(sends[0], /全曲/);
+  assert.match(errors.mock.calls[0].arguments[0], /長い練習.*2000 文字を超えています/);
+});
+
+test('sends place reminders without rendering announcements', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const { services, sends } = createOversizedSubject(t);
+
+  const result = await remindPracticesToChannel(services, 'channel');
+
+  assert.equal(result.sentCount, 2);
+  assert.match(sends.join(), /長い練習.*普通の練習/s);
+  assert.equal(errors.mock.callCount(), 0);
 });
 
 test('reports zero reminders without sending anything', async (t) => {

@@ -447,7 +447,10 @@ async function handlePracticeTemplateCommand(
   const preview = practices
     .map(
       (practice, index) =>
-        `【プレビュー ${index + 1}/${practices.length}】\n${practice.announceText}`
+        `【プレビュー ${index + 1}/${practices.length}】\n` +
+        (practice.announceError
+          ? `「${practice.title}」の連絡文を生成できません: ${practice.announceError.message}`
+          : practice.announceText)
     )
     .join('\n\n');
   const chunks = splitMessage(preview);
@@ -636,15 +639,22 @@ export async function handleSlashCommand(
         });
         if (result.practiceCount === 0) {
           await interaction.editReply('翌日の練習はありません。');
+        } else if (result.sentCount === 0 && result.failedCount > 0) {
+          await interaction.editReply(
+            `翌日の練習は ${result.practiceCount} 件ありますが、${result.failedCount} 件の練習連絡を生成できず、送信しませんでした。\`/practice-template preview\` で理由を確認してください。`
+          );
         } else if (result.sentCount === 0) {
           await interaction.editReply(
             `翌日の練習は ${result.practiceCount} 件ありますが、生成された練習連絡が空のため送信しませんでした。`
           );
         } else {
-          const skippedCount = result.practiceCount - result.sentCount;
+          const skippedCount = result.practiceCount - result.sentCount - result.failedCount;
           await interaction.editReply(
             `翌日の練習連絡を <#${channelId}> へ ${result.sentCount} 件送信しました。` +
-              (skippedCount > 0 ? `（未入力の ${skippedCount} 件は送信していません）` : '')
+              (skippedCount > 0 ? `（未入力の ${skippedCount} 件は送信していません）` : '') +
+              (result.failedCount > 0
+                ? `（${result.failedCount} 件は練習連絡を生成できず、送信していません）`
+                : '')
           );
         }
         return;

@@ -183,6 +183,19 @@ test('reports a missing Notion announcement without sending a failure-looking me
   ]);
 });
 
+test('reports announcements that could not be generated', async () => {
+  const failed = { title: '合奏', announceError: new Error('2,000文字を超えています') };
+  for (const [practices, expected] of [
+    [[failed], /1 件の練習連絡を生成できず、送信しませんでした/],
+    [[failed, { announceText: '連絡' }], /1 件送信しました。（1 件は練習連絡を生成できず/],
+  ]) {
+    const { interaction, replies } = createPracticeNotifyInteraction('current');
+    await handleSlashCommand(interaction, createPracticeNotifyServices([], practices));
+    assert.match(replies[0], expected);
+    assert.doesNotMatch(replies[0], /未入力/);
+  }
+});
+
 test('rejects slash commands from members without an authorized role', async () => {
   const sends = [];
   const { interaction, replies } = createPracticeNotifyInteraction('current');

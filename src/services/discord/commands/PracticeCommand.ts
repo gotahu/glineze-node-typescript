@@ -11,13 +11,16 @@ export async function handleNotifyPracticesCommand(notion: NotionService, messag
   const practices = await notion.practiceService.retrievePracticesForRelativeDay(1);
 
   if (practices.length === 0) {
-    message.reply('練習はありません');
+    await message.reply('練習はありません');
     return;
   }
 
   for (const practice of practices) {
-    message.reply(practice.announceText);
+    await message.reply(
+      practice.announceText?.trim() ||
+        (practice.announceError
+          ? `「${practice.title}」の練習連絡を生成できませんでした。管理者に連絡してください。`
+          : `「${practice.title}」の練習連絡は空です。`)
+    );
   }
-
-  return;
 }
