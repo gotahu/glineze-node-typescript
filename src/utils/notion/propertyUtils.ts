@@ -14,7 +14,17 @@ const statusCache: StatusCache = {
   databaseStatusOptions: new Map(),
 };
 
-export function getStringPropertyValue(page: PageObjectResponse, key: string): string | undefined {
+/** 利用者が設定を再読込したときに、覚えたステータスの選択肢を捨てる。 */
+export function clearStatusPropertyCache(): void {
+  statusCache.databaseStatusOptions.clear();
+}
+
+/** 値が空なら undefined を返す。空が正常な項目では quiet を指定し、ログを出さない。 */
+export function getStringPropertyValue(
+  page: PageObjectResponse,
+  key: string,
+  { quiet = false }: { quiet?: boolean } = {}
+): string | undefined {
   const property = page.properties[key];
 
   if (property) {
@@ -46,9 +56,11 @@ export function getStringPropertyValue(page: PageObjectResponse, key: string): s
     throw new NotFoundPropertyError(`プロパティ ${key} が見つかりません`);
   }
 
-  logger.info(`プロパティ ${key} は見つかりましたが、その値が存在しないか空になっています`, {
-    debug: true,
-  });
+  if (!quiet) {
+    logger.info(`プロパティ ${key} は見つかりましたが、その値が存在しないか空になっています`, {
+      debug: true,
+    });
+  }
   return undefined;
 }
 

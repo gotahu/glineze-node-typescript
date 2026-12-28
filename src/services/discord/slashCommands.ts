@@ -382,15 +382,19 @@ async function handleCountdownSetup(interaction: ChatInputCommandInteraction) {
     ...(message ? { countdown_message: message } : {}),
   });
 
-  const currentChannelId = channel?.id ?? config.getConfig('countdown_channelid');
-  const currentNotifyDays = notifyDays ?? config.getConfig('countdown_notify_days');
+  // ここまでで保存は済んでいるため、ほかの項目が未設定でもエラーにしない。
+  const currentChannelId =
+    channel?.id ??
+    config.getOptional('countdown_channelid') ??
+    config.getOptional('discord_general_channelid');
+  const currentNotifyDays = notifyDays ?? config.getOptional('countdown_notify_days');
   await interaction.editReply(
     [
       'カウントダウン設定を更新しました。',
       `• イベント: **${title}**`,
       `• 開催日: **${date}**`,
-      `• 通知先: <#${currentChannelId}>`,
-      `• 通知日: 残り **${currentNotifyDays}** 日`,
+      `• 通知先: ${currentChannelId ? `<#${currentChannelId}>` : '未設定'}`,
+      `• 通知日: ${currentNotifyDays ? `残り **${currentNotifyDays}** 日` : '未設定'}`,
       message ? `• 通知文: ${message}` : '• 通知文: 変更なし',
     ].join('\n')
   );

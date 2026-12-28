@@ -1,4 +1,5 @@
 import { Client } from '@notionhq/client';
+import { PageObjectResponse } from '@notionhq/client/build/src/api-endpoints';
 import { getStringPropertyValue, queryAllDatabasePages } from '../utils/notionUtils';
 
 export type ConfigurationPage = {
@@ -6,13 +7,24 @@ export type ConfigurationPage = {
   valuePropertyType: 'rich_text' | 'title' | 'url' | 'number' | 'select' | 'multi_select';
 };
 
+const VALUE_PROPERTY_TYPES: readonly string[] = [
+  'rich_text',
+  'title',
+  'url',
+  'number',
+  'select',
+  'multi_select',
+] satisfies ConfigurationPage['valuePropertyType'][];
+
 export type ConfigSnapshot = {
   values: Map<string, string>;
   pages: Map<string, ConfigurationPage>;
 };
 
 export class ConfigRepository {
+  /** 書き込めるページ。値が空のページも含める。含めないと、同じキーのページを重複して作ってしまう。 */
   public readonly pages = new Map<string, ConfigurationPage>();
+  private client?: Client;
 
   constructor(
     private readonly token: string,
@@ -20,31 +32,27 @@ export class ConfigRepository {
     private readonly createClient: (token: string) => Client = (auth) => new Client({ auth })
   ) {}
 
+  private getClient(): Client {
+    return (this.client ??= this.createClient(this.token));
+  }
+
   public async load(): Promise<ConfigSnapshot> {
-    const client = this.createClient(this.token);
-    const notionPages = await queryAllDatabasePages(client, this.databaseId);
+    const notionPages = await queryAllDatabasePages(this.getClient(), this.databaseId);
     const values = new Map<string, string>();
     const pages = new Map<string, ConfigurationPage>();
 
     for (const page of notionPages) {
-      if (!('properties' in page)) continue;
-      const key = getStringPropertyValue(page, 'key');
-      const value = getStringPropertyValue(page, 'value');
-      if (!key || !value) continue;
+      // 毎分読み込むため、空の行があってもログには出さない。
+      const key = getStringPropertyValue(page, 'key', { quiet: true });
+      if (!key) continue;
+      const value = getStringPropertyValue(page, 'value', { quiet: true });
+      // 同じキーが複数あるときは、値のあるページを空のページより優先する。
+      if (!value && (pages.has(key) || values.has(key))) continue;
 
-      values.set(key, value);
-      const valueProperty = page.properties.value;
-      if (
-        valueProperty &&
-        ['rich_text', 'title', 'url', 'number', 'select', 'multi_select'].includes(
-          valueProperty.type
-        )
-      ) {
-        pages.set(key, {
-          pageId: page.id,
-          valuePropertyType: valueProperty.type as ConfigurationPage['valuePropertyType'],
-        });
-      }
+      if (value) values.set(key, value);
+      const configurationPage = toConfigurationPage(page);
+      if (configurationPage) pages.set(key, configurationPage);
+      else pages.delete(key);
     }
 
     this.pages.clear();
@@ -56,24 +64,49 @@ export class ConfigRepository {
     const page = this.pages.get(key);
     if (!page) throw new Error(`Config に key: ${key} が存在しないか、更新できない形式です。`);
 
-    const client = this.createClient(this.token);
-    await client.pages.update({
+    await this.getClient().pages.update({
       page_id: page.pageId,
       properties: { value: createNotionValueProperty(page.valuePropertyType, value) },
     });
   }
 
+  /**
+   * 設定のページを新しく作る。前回の読込より後に追加された場合や、書き込めない形式の場合に
+   * 重複して作らないよう、作る前に同じキーのページを Notion で探す。
+   */
   public async create(key: string, value: string): Promise<void> {
-    const client = this.createClient(this.token);
+    const client = this.getClient();
+    const [existing] = await queryAllDatabasePages(client, this.databaseId, {
+      property: 'key',
+      title: { equals: key },
+    });
+    if (existing) {
+      const configurationPage = toConfigurationPage(existing);
+      if (configurationPage) this.pages.set(key, configurationPage);
+      return this.update(key, value);
+    }
+
+    // value の種類はデータベースで共通なので、読み込み済みのページに合わせる。
+    const [knownPage] = this.pages.values();
+    const valuePropertyType = knownPage?.valuePropertyType ?? 'rich_text';
     const page = await client.pages.create({
       parent: { database_id: this.databaseId },
       properties: {
         key: { title: [{ type: 'text', text: { content: key } }] },
-        value: { rich_text: [{ type: 'text', text: { content: value } }] },
+        value: createNotionValueProperty(valuePropertyType, value),
       },
     });
-    this.pages.set(key, { pageId: page.id, valuePropertyType: 'rich_text' });
+    this.pages.set(key, { pageId: page.id, valuePropertyType });
   }
+}
+
+function toConfigurationPage(page: PageObjectResponse): ConfigurationPage | undefined {
+  const type = page.properties.value?.type;
+  if (!type || !VALUE_PROPERTY_TYPES.includes(type)) return undefined;
+  return {
+    pageId: page.id,
+    valuePropertyType: type as ConfigurationPage['valuePropertyType'],
+  };
 }
 
 export function createNotionValueProperty(

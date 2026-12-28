@@ -5,9 +5,13 @@ const notionModulePath = require.resolve('@notionhq/client');
 const originalNotionModule = require(notionModulePath);
 const updateCalls = [];
 const createCalls = [];
+/** 新規作成の前に行う、同じキーの検索の応答。 */
+let existingPages = [];
+let clientCount = 0;
 
 class FakeNotionClient {
   constructor(options) {
+    clientCount++;
     this.options = options;
     this.pages = {
       update: async (request) => {
@@ -18,6 +22,8 @@ class FakeNotionClient {
         return { id: 'created-page' };
       },
     };
+    this.databases = { retrieve: async () => ({ data_sources: [{ id: 'config-source' }] }) };
+    this.dataSources = { query: async () => ({ results: existingPages, has_more: false }) };
   }
 }
 
@@ -36,6 +42,7 @@ function resetConfig() {
   config.configurationPages.clear();
   updateCalls.length = 0;
   createCalls.length = 0;
+  existingPages = [];
 }
 
 test.beforeEach(resetConfig);
@@ -79,6 +86,57 @@ test('loads configuration values and update metadata from Notion pages', async (
   assert.equal(config.configurationPages.has('read_only'), false);
 });
 
+function configPage(id, key, value, type = 'rich_text') {
+  return {
+    id,
+    properties: {
+      key: { type: 'title', title: key ? [{ plain_text: key }] : [] },
+      value: { type, [type]: value ? [{ plain_text: value }] : [] },
+    },
+  };
+}
+
+test('keeps pages with an empty value so that saving updates them instead of duplicating', async () => {
+  existingPages = [
+    configPage('empty', 'countdown_title', ''),
+    configPage('blank-row', '', ''),
+    configPage('filled', 'countdown_date', '2028-02-29'),
+    configPage('duplicate', 'countdown_date', ''),
+  ];
+
+  await config.initializeConfig();
+
+  assert.equal(config.getOptional('countdown_title'), undefined);
+  assert.deepEqual([...config.configurationPages.keys()], ['countdown_title', 'countdown_date']);
+  assert.equal(config.configurationPages.get('countdown_date').pageId, 'filled');
+
+  await config.setConfig('countdown_title', '演奏会');
+  assert.equal(createCalls.length, 0);
+  assert.equal(updateCalls[0].page_id, 'empty');
+});
+
+test('creates any defined setting but never duplicates a page that already exists', async () => {
+  await config.setConfig('countdown_title', '演奏会');
+  assert.equal(createCalls.length, 1);
+
+  existingPages = [configPage('added-in-notion', 'countdown_date', '')];
+  await config.setConfig('countdown_date', '2028-02-29');
+  assert.equal(createCalls.length, 1);
+  assert.equal(updateCalls[0].page_id, 'added-in-notion');
+
+  existingPages = [configPage('not-writable', 'countdown_message', '本文', 'formula')];
+  await assert.rejects(config.setConfig('countdown_message', '新しい本文'), /更新できない形式/);
+  assert.equal(createCalls.length, 1);
+});
+
+test('reuses one Notion client for every configuration request', async () => {
+  const before = clientCount;
+  await config.initializeConfig();
+  await config.setConfig('countdown_title', '演奏会');
+  await config.initializeConfig();
+  assert.ok(clientCount - before <= 1);
+});
+
 test('reads known values and rejects missing or empty configuration values', () => {
   config.notionConfigs.set('known', 'value');
   config.notionConfigs.set('empty', '');
@@ -86,6 +144,9 @@ test('reads known values and rejects missing or empty configuration values', () 
   assert.equal(config.getConfig('known'), 'value');
   assert.throws(() => config.getConfig('missing'), /key: missing/);
   assert.throws(() => config.getConfig('empty'), /key: empty/);
+  assert.equal(config.getOptional('known'), 'value');
+  assert.equal(config.getOptional('missing'), undefined);
+  assert.equal(config.getOptional('empty'), undefined);
 });
 
 test('updates Notion before replacing the in-memory configuration value', async () => {

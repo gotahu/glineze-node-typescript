@@ -18,10 +18,13 @@ export async function handleCountdownCommand(message: Message, args: string[], s
   // カウントダウンの情報をすべて表示
   const daysLeft = calculateDiffBetweenTodayAndEventDate();
   const date = config.getConfig('countdown_date');
-  const msg = config.getConfig('countdown_message');
-  const title = config.getConfig('countdown_title');
-  const channelId = config.getConfig('countdown_channelid');
-  const sendChannel = channelId ?? config.getConfig('discord_general_channelid');
+  // 表示だけの項目は、未設定でもほかの情報を確認できるようにする。
+  const msg = config.getOptional('countdown_message') ?? '未設定';
+  const title = config.getOptional('countdown_title') ?? '未設定';
+  const sendChannel =
+    config.getOptional('countdown_channelid') ??
+    config.getOptional('discord_general_channelid') ??
+    '未設定';
 
   // info サブコマンドの場合は全情報を表示
   if (!args.length) {
