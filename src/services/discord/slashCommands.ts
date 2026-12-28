@@ -10,7 +10,11 @@ import {
 import { CONFIG_DEFINITIONS, config, configService } from '../../config';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
-import { notifyPractice, remindPracticesToChannel } from '../notion/practiceFunctions';
+import {
+  notifyPractice,
+  PracticeReminderResult,
+  remindPracticesToChannel,
+} from '../notion/practiceFunctions';
 import { hasAdminRole, isAdminRoleName } from './authorization';
 import { handleBreakoutRoomCommand } from './commands/BreakoutRoomCommand';
 import { handleCountdownCommand } from './commands/CountdownCommand';
@@ -451,6 +455,29 @@ async function handlePracticeTemplateCommand(
   for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
 }
 
+function describePracticeReminderResult(result: PracticeReminderResult): string {
+  const { practiceCount, sentCount, failedCount, invalidFacilityCount } = result;
+  const lines: string[] = [];
+  if (practiceCount === 0) {
+    lines.push('場所取りリマインドの対象になる練習はないため、送信しませんでした。');
+  } else if (failedCount === 0) {
+    lines.push(`場所取りのリマインドを ${sentCount} 件送信しました。`);
+  } else if (sentCount === 0) {
+    lines.push(`場所取りのリマインド ${practiceCount} 件の送信に、すべて失敗しました。`);
+  } else {
+    lines.push(
+      `場所取りのリマインド ${practiceCount} 件のうち ${sentCount} 件を送信し、${failedCount} 件は失敗しました。` +
+        '再実行すると、送信済みの分も重複して届きます。'
+    );
+  }
+  if (invalidFacilityCount > 0) {
+    lines.push(
+      `施設名またはリマインド日数を読み取れない施設が ${invalidFacilityCount} 件あり、確認できませんでした。`
+    );
+  }
+  return lines.join('\n');
+}
+
 function createMessageAdapter(interaction: ChatInputCommandInteraction, content: string) {
   let responseSent = false;
   return {
@@ -585,8 +612,11 @@ export async function handleSlashCommand(
         break;
       case 'practice-remind':
         if (!interaction.channelId) throw new Error('送信先チャンネルを取得できませんでした。');
-        await remindPracticesToChannel(services, interaction.channelId);
-        await interaction.editReply('場所取りのリマインドを送信しました。');
+        await interaction.editReply(
+          describePracticeReminderResult(
+            await remindPracticesToChannel(services, interaction.channelId)
+          )
+        );
         return;
       case 'practice-notify': {
         const subcommand = interaction.options.getSubcommand();

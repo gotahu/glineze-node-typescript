@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+const practiceFunctions = require('../dist/services/notion/practiceFunctions.js');
 const { config } = require('../dist/config.js');
 const {
   handleSlashCommand,
@@ -257,4 +258,36 @@ test('previews the cached practice template without sending it to a channel', as
   await handleSlashCommand(interaction, services);
 
   assert.deepEqual(replies, ['【プレビュー 1/1】\n生成された練習連絡']);
+});
+
+test('reports the actual outcome of a manual place reminder', async (t) => {
+  const outcomes = [
+    [{ practiceCount: 0, sentCount: 0, failedCount: 0, invalidFacilityCount: 0 }, /対象.*ない/],
+    [
+      { practiceCount: 2, sentCount: 2, failedCount: 0, invalidFacilityCount: 0 },
+      /2 件送信しました/,
+    ],
+    [
+      { practiceCount: 3, sentCount: 1, failedCount: 2, invalidFacilityCount: 0 },
+      /1 件.*2 件は失敗/,
+    ],
+    [{ practiceCount: 2, sentCount: 0, failedCount: 2, invalidFacilityCount: 0 }, /すべて失敗/],
+    [{ practiceCount: 0, sentCount: 0, failedCount: 0, invalidFacilityCount: 1 }, /施設が 1 件/],
+    [new Error('Notion unavailable'), /エラーが発生しました/],
+  ];
+  for (const [outcome, expected] of outcomes) {
+    const { interaction, replies } = createPracticeNotifyInteraction(null);
+    interaction.commandName = 'practice-remind';
+    const remind = t.mock.method(practiceFunctions, 'remindPracticesToChannel', async () => {
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    });
+
+    await handleSlashCommand(interaction, {});
+
+    remind.mock.restore();
+    assert.equal(replies.length, 1);
+    assert.match(replies[0], expected);
+    if (!outcome.sentCount) assert.doesNotMatch(replies[0], /件送信しました/);
+  }
 });
