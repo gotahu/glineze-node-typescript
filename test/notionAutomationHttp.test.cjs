@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const { once } = require('node:events');
 const test = require('node:test');
+const { DiscordAPIError } = require('discord.js');
 
 const DATABASE_ID = '11111111-1111-1111-1111-111111111111';
 const TOKEN = 'webhook-verification-token';
@@ -24,6 +25,12 @@ test('returns an error for a failed payment notification and accepts the retry',
   config.notionConfigs.set('shukin_databaseid', DATABASE_ID);
   t.after(() => config.notionConfigs.clear());
   let memberLookups = 0;
+  let sends = 0;
+  const send = async () => {
+    if (++sends > 1) {
+      throw new DiscordAPIError({ code: 50007, message: 'refused' }, 50007, 403, 'POST', 'url', {});
+    }
+  };
   const parent = { type: 'data_source_id', data_source_id: 'source', database_id: DATABASE_ID };
   const webServer = new WebServerService({
     notion: {
@@ -47,18 +54,18 @@ test('returns an error for a failed payment notification and accepts the retry',
       },
       shukinService: { extractShukinInfo: async () => [], formatShukinStatusMessage: () => '状況' },
     },
-    discord: { client: { users: { fetch: async () => ({ send: async () => {} }) } } },
+    discord: { client: { users: { fetch: async () => ({ send }) } } },
   });
   t.after(async () => webServer.stop());
   if (!webServer.server.listening) await once(webServer.server, 'listening');
 
-  const post = (data) => {
+  const post = (data, eventId = 'event-1') => {
     const body = JSON.stringify({
       source: {
         type: 'automation',
         automation_id: 'automation',
         action_id: 'action',
-        event_id: 'event-1',
+        event_id: eventId,
         attempt: 1,
       },
       data,
@@ -76,4 +83,8 @@ test('returns an error for a failed payment notification and accepts the retry',
   assert.equal((await post({ id: 'page' })).status, 200, 'a failed event can be retried');
   assert.equal((await post({ id: 'page' })).status, 200, 'a processed event is ignored');
   assert.equal(memberLookups, 2);
+
+  assert.equal((await post({ id: 'page' }, 'event-2')).status, 200, 'a refused DM is consumed');
+  assert.equal((await post({ id: 'page' }, 'event-2')).status, 200);
+  assert.equal(memberLookups, 3, 'a refused DM is not processed again');
 });

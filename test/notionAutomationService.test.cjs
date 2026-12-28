@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { DiscordAPIError } = require('discord.js');
 
 const SHUKIN_DB = '11111111-1111-1111-1111-111111111111';
 const FORM_DB = '22222222-2222-2222-2222-222222222222';
@@ -187,6 +188,58 @@ test('propagates a failed payment notification instead of reporting success', as
     },
   });
   await assert.rejects(handle(), failure);
+});
+
+const discordError = (code, status) =>
+  new DiscordAPIError(
+    { code, message: 'failed' },
+    code,
+    status,
+    'POST',
+    'https://discord.test',
+    {}
+  );
+
+test('consumes payment notifications that no retry can deliver', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const withProperties = (properties) => {
+    const page = createShukinPage(PARENTS.data_source_id(SHUKIN_DB));
+    return { page: { ...page, properties: { ...page.properties, ...properties } } };
+  };
+  const withoutDiscord = createMember();
+  withoutDiscord.properties.Discord = { type: 'rich_text', rich_text: [] };
+  const cases = {
+    'DM refused': { ...withProperties({}), failure: discordError(50007, 403) },
+    'unknown user': { ...withProperties({}), failure: discordError(10013, 404) },
+    'no member': withProperties({ 団員: relation() }),
+    'no Discord user ID': { ...withProperties({}), member: withoutDiscord },
+    'empty status': withProperties({ 団費ステータス: { type: 'status', status: null } }),
+  };
+  for (const [name, { failure, ...options }] of Object.entries(cases)) {
+    errors.mock.resetCalls();
+    const { handle, messages } = createSubject({
+      ...options,
+      send: async () => {
+        if (failure) throw failure;
+      },
+    });
+    await handle();
+    assert.deepEqual(messages, [], name);
+    assert.equal(errors.mock.callCount(), 1, name);
+    assert.match(errors.mock.calls[0].arguments[0], /通知できませんでした/, name);
+  }
+});
+
+test('propagates temporary Discord failures so that Notion retries', async () => {
+  for (const failure of [discordError(0, 503), discordError(50001, 403), new Error('timeout')]) {
+    const { handle } = createSubject({
+      page: createShukinPage(PARENTS.data_source_id(SHUKIN_DB)),
+      send: async () => {
+        throw failure;
+      },
+    });
+    await assert.rejects(handle(), failure);
+  }
 });
 
 test('moves the one older answer of the same member to the trash for both parent types', async () => {

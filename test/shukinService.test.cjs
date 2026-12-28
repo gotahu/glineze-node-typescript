@@ -89,3 +89,26 @@ test('picks up a status option added after the options were cached', async () =>
 
   assert.match((await service.retrieveShukinStatus(member)).message, /支払済\n- 団費/);
 });
+
+test('reports an empty status instead of leaving the payment out', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const service = new ShukinService(
+    createClient(
+      {
+        団費: amount(3000),
+        団費ステータス: status('paid'),
+        合宿: amount(20000),
+        合宿ステータス: { type: 'status', status: null },
+      },
+      { Complete: ['paid'] }
+    )
+  );
+
+  const reply = await service.retrieveShukinStatus({ name: '団員A', notionPageId: 'member' });
+  assert.equal(reply.status, 'error');
+  assert.match(reply.message, /「合宿ステータス」が未入力/);
+  assert.equal(
+    errors.mock.calls.some(({ arguments: [message] }) => /集金として扱いません/.test(message)),
+    false
+  );
+});

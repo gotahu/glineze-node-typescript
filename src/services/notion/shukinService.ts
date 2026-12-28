@@ -9,6 +9,16 @@ import {
   StatusPropertyType,
 } from '../../utils/notionUtils';
 
+/** 集金の列なのに、その行のステータスが選ばれていない。Notion で入力するまで解消しない。 */
+export class ShukinStatusMissingError extends Error {
+  constructor(statusKey: string) {
+    super(
+      `集金DBの「${statusKey}」が未入力のため、集金状況を確認できません。集金の担当者に確認してください。`
+    );
+    this.name = 'ShukinStatusMissingError';
+  }
+}
+
 export class ShukinService {
   private client: Client;
   private readonly reportedColumns = new Set<string>();
@@ -79,10 +89,12 @@ export class ShukinService {
 
       const statusKey = `${key}ステータス`;
       const statusProp = page.properties[statusKey];
-      if (statusProp?.type !== 'status' || !statusProp.status) {
+      if (statusProp?.type !== 'status') {
         this.reportSkippedColumn(key, statusKey);
         continue;
       }
+      // 集金の列を黙って省くと、未払いがないかのように本人へ伝わってしまう。
+      if (!statusProp.status) throw new ShukinStatusMissingError(statusKey);
 
       shukinList.push({
         shukinName: key,
@@ -106,7 +118,7 @@ export class ShukinService {
     if (this.reportedColumns.has(key)) return;
     this.reportedColumns.add(key);
     logger.error(
-      `集金DBの数値列「${key}」は、対応するステータス「${statusKey}」がないため集金として扱いません。集金の列であれば、ステータスの列名と値を確認してください`
+      `集金DBの数値列「${key}」は、対応するステータス「${statusKey}」がないため集金として扱いません。集金の列であれば、ステータスの列名と種類を確認してください`
     );
   }
 
