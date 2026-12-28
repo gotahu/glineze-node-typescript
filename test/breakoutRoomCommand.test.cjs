@@ -62,3 +62,25 @@ test('removes breakout rooms after confirmation', async () => {
   assert.deepEqual(deletedChannels, ['BR-1']);
   assert.deepEqual(replies, []);
 });
+
+test('waits for every deletion and reports the rooms that could not be removed', async () => {
+  const { deletedChannels, message, replies } = makeMessage();
+  message.guild.channels.cache.set('locked-room', {
+    name: 'BR-2',
+    delete: async () => {
+      throw new Error('Missing Permissions');
+    },
+  });
+  message.guild.channels.cache.set('slow-room', {
+    name: 'BR-3',
+    delete: async () => {
+      await new Promise((resolve) => globalThis.setImmediate(resolve));
+      deletedChannels.push('BR-3');
+    },
+  });
+
+  await handleBreakoutRoomCommand(message, ['remove', 'confirm']);
+
+  assert.deepEqual(deletedChannels, ['BR-1', 'BR-3']);
+  assert.deepEqual(replies, ['ブレイクアウトルーム 1 件を削除できませんでした']);
+});
