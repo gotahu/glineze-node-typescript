@@ -15,6 +15,8 @@ cp .env.example .env
 
 Discordへのログ送信が必要な場合は、`DISCORD_LOG_CHANNEL_ID`に送信先のチャンネルIDを設定してください。未設定の場合はDiscordへログを送信しません。
 
+`DISCORD_VOID_GUILD_ID`にDiscordのサーバーIDを設定すると、Botが受け取ったメッセージをそのサーバーへ中継します。中継の対象にはDMも含まれます。未設定の場合は中継せず、起動時にその旨をログに記録します。`DISCORD_RELAY_WEBHOOK`は使われていないため、設定は不要です。
+
 ```sh
 npm run dev
 ```

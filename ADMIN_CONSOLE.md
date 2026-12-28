@@ -76,7 +76,7 @@ JavaScriptが有効な場合、確認はhtmxで結果欄だけを更新し、保
 
 Discordの送信先とNotionデータベースは「確認」で接続を確認できます。スマートフォンでは「このページの目次」を開いて項目を選択してください。
 
-練習連絡テンプレートを変更したら、プレビューを確認してから再読み込みしてください。Configuration DBをNotionから直接変更した場合は、管理画面で「設定再読込」を実行します。
+練習連絡テンプレートを変更したら、プレビューを確認してから再読み込みしてください。Configuration DBをNotionから直接変更した場合は、管理画面で「Notionから設定を再読込」を実行するか、Discordで`/reload`を実行します。どちらも、Botのプロフィール、練習連絡テンプレート、Sesame、リマインダーDBに反映します。反映できなかった項目があれば、画面または返信に表示します。
 
 ログインリンクが更新されていない場合は、ログイン済みの管理画面から手動で更新できます。
 
@@ -112,7 +112,9 @@ npm run lint
 npm test
 ```
 
-GitHub Actionsのデプロイ処理は、Coolifyへの投入後、公開URLの`/health`がHTTP 200を返し、一般向けページと管理画面のCSSが対象コミットの内容と一致するまで待ちます。Coolifyトークンの読み取り権限は不要です。GitHub Actionsの変数`GLINEZE_PUBLIC_URL`に本番の公開URLを設定してください。起動しない場合や画面に変更が反映されない場合は、ワークフローが失敗します。
+管理画面を変更した場合は、`npm run test:browser`と、プレビュー（`npm run preview`）を起動した状態での`npm run verify:assets`も成功することを確認してください。
+
+GitHub Actionsはデプロイを行いません。`main`のCIが成功すると、shin-vpsのpull-deployタイマーがCoolifyにデプロイを依頼します。手順とデプロイ後の確認方法は[README](./README.md#デプロイ)を参照してください。
 
 ## 9. 画面デザイン
 
