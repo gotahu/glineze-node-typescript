@@ -128,15 +128,23 @@ async function forceSendCountdownMessage(services: Services): Promise<void> {
 }
 
 /**
- * ボットのプロフィールを更新
+ * ボットのプロフィールを更新する。
+ * カウントダウンが未設定なら何もせず false を返す。設定値が不正な場合は例外を投げる。
  */
-function updateBotProfile(discord: DiscordService): void {
+function updateBotProfile(discord: DiscordService): boolean {
+  const configs = config.getAllConfigs();
+  const eventTitle = configs.get('countdown_title')?.trim();
+  if (!eventTitle || !configs.get('countdown_date')?.trim()) {
+    logger.info('カウントダウンが未設定のため、ボットのステータスは更新しません');
+    return false;
+  }
+
   try {
-    const eventTitle = config.getConfig('countdown_title');
     const { message } = calculateEventStatus(calculateDiffBetweenTodayAndEventDate(), eventTitle);
 
     discord.client.user?.setActivity(message, { type: ActivityType.Custom });
     logger.info(`ボットのステータスを更新しました: ${message}`);
+    return true;
   } catch (error) {
     logger.error('ボットプロフィールの更新に失敗しました', { error });
     throw error;

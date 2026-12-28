@@ -11,9 +11,12 @@ globalThis.process.env.SESAME_ENABLED = 'true';
 globalThis.process.env.NOTION_AUTOMATION_ENABLED = 'false';
 globalThis.process.env.PORT = '0';
 
-const { ConfigService } = require('../dist/config/service.js');
+const { ConfigEffectError, ConfigService } = require('../dist/config/service.js');
 const { ConfigStore } = require('../dist/config/store.js');
-const { AdminConsoleService } = require('../dist/services/admin/adminConsoleService.js');
+const {
+  AdminConsoleService,
+  AdminOperationError,
+} = require('../dist/services/admin/adminConsoleService.js');
 const { AdminLoginTokenService } = require('../dist/services/admin/adminLoginTokenService.js');
 const { WebServerService } = require('../dist/services/webapi/webServerService.js');
 
@@ -127,6 +130,7 @@ function createSubject(adminOverrides = {}) {
   return {
     webServer,
     tokenService,
+    consoleService,
     updates,
     templateUpdates,
     store,
@@ -499,4 +503,37 @@ test('escapes settings and never emits stored secrets into admin HTML', async (t
   const countdownHtml = await countdown.text();
   assert.equal(countdownHtml.includes('<script>alert("xss")</script>'), false);
   assert.match(countdownHtml, /&lt;script&gt;/);
+});
+
+test('shows reload failures on the settings page instead of a success notice', async (t) => {
+  const { webServer, tokenService, consoleService } = createSubject();
+  t.after(async () => webServer.stop());
+  if (!webServer.server.listening) await once(webServer.server, 'listening');
+  const origin = `http://127.0.0.1:${webServer.server.address().port}`;
+  const cookie = await authenticate(origin, tokenService);
+  const page = await globalThis.fetch(`${origin}/admin/settings`, { headers: { cookie } });
+  const csrf = extractCsrf(await page.text());
+
+  t.mock.method(consoleService, 'reloadConfig', async () => {
+    throw new ConfigEffectError(['practice-template']);
+  });
+  t.mock.method(consoleService, 'reloadPracticeTemplate', async () => {
+    throw new AdminOperationError('テンプレートを採用できません');
+  });
+
+  for (const [action, expected] of [
+    ['reload-config', /反映できませんでした: 練習連絡テンプレート/],
+    ['reload-template', /テンプレートを採用できません/],
+  ]) {
+    const response = await globalThis.fetch(`${origin}/admin/actions/${action}`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new globalThis.URLSearchParams({ _csrf: csrf }),
+    });
+    assert.equal(response.status, 503);
+    const html = await response.text();
+    assert.match(html, expected);
+    assert.match(html, /id="settings-form"/);
+  }
 });

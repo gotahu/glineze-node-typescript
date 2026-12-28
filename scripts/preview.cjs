@@ -7,7 +7,6 @@ Object.assign(globalThis.process.env, {
   NODE_ENV: 'test',
   PORT: globalThis.process.env.PREVIEW_PORT || '4310',
   DISCORD_BOT_TOKEN: 'preview-only-token',
-  DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
   NOTION_TOKEN: 'preview-only-token',
   NOTION_CONFIGURATION_DATABASEID: 'preview-database',
   ADMIN_ENABLED: 'false',
@@ -69,7 +68,7 @@ async function main() {
         getTemplatePreview: () => '{{date}} の練習連絡（プレビュー）',
         reload: async () => ({
           source: 'builtin',
-          updated: false,
+          updated: true,
           message: '組み込みテンプレートを使用中です。',
         }),
         updateTemplate: async () => ({

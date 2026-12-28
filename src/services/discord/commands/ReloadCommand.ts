@@ -7,11 +7,18 @@ import { logger } from '../../../utils/logger';
  * config を再読込し、Bot のプロフィール、テンプレート、Sesame、リマインダーへ反映する
  */
 export async function handleReloadCommand(message: Message, args: string[], services: Services) {
+  const { practiceTemplateService } = services.notion;
   try {
     await configService.reload();
   } catch (error) {
     if (error instanceof ConfigEffectError) {
-      await message.reply(error.message);
+      const templateFailed = error.failedEffects.includes('practice-template');
+      await message.reply(
+        [
+          error.message,
+          ...(templateFailed ? [practiceTemplateService.getLastReloadResult().message] : []),
+        ].join('\n')
+      );
       return;
     }
     logger.error('config リロード時にエラーが発生しました', { error });
@@ -19,6 +26,7 @@ export async function handleReloadCommand(message: Message, args: string[], serv
     return;
   }
 
-  const template = services.notion.practiceTemplateService.getLastReloadResult();
-  await message.reply(`config をリロードしました\n${template.message}`);
+  await message.reply(
+    `config をリロードしました\n${practiceTemplateService.getLastReloadResult().message}`
+  );
 }

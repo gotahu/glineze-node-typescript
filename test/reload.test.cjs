@@ -134,11 +134,14 @@ test('/reload applies the shared reload and reports the template result', async 
   await handleReloadCommand(message, [], services);
   failure = new Error('Notion unavailable');
   await handleReloadCommand(message, [], services);
+  failure = new ConfigEffectError(['practice-template']);
+  await handleReloadCommand(message, [], services);
 
-  assert.equal(reload.mock.callCount(), 3);
+  assert.equal(reload.mock.callCount(), 4);
   assert.equal(replies[0], 'config をリロードしました\n読込済み');
   assert.match(replies[1], /リマインダー/);
   assert.match(replies[2], /エラーが発生しました/);
+  assert.match(replies[3], /反映できませんでした.*練習連絡テンプレート\n読込済み/);
 });
 
 test('replaces the reminder service only when its database changes', (t) => {

@@ -147,8 +147,10 @@ export class AdminConsoleService {
     };
   }
 
-  public reloadPracticeTemplate(): Promise<PracticeTemplateReloadResult> {
-    return this.runtime.notion.practiceTemplateService.reload();
+  public async reloadPracticeTemplate(): Promise<PracticeTemplateReloadResult> {
+    const result = await this.runtime.notion.practiceTemplateService.reload();
+    if (!result.updated) throw new AdminOperationError(result.message);
+    return result;
   }
 
   public updatePracticeTemplate(template: string): Promise<PracticeTemplateReloadResult> {
@@ -236,7 +238,6 @@ export class AdminConsoleService {
       adminEnabled: env.ADMIN_ENABLED || env.NODE_ENV === 'development',
       discordTokenConfigured: Boolean(env.DISCORD_BOT_TOKEN),
       notionTokenConfigured: Boolean(env.NOTION_TOKEN),
-      relayWebhookConfigured: Boolean(env.DISCORD_RELAY_WEBHOOK),
       branch: env.BRANCH,
     };
   }

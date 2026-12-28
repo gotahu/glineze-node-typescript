@@ -373,11 +373,15 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
       next(error);
     }
   });
-  router.post('/actions/reload-template', async (_req, res, next) => {
+  router.post('/actions/reload-template', async (req, res, next) => {
     try {
       await options.consoleService.reloadPracticeTemplate();
       res.redirect(303, '/admin/settings?result=template-reloaded#practice');
     } catch (error) {
+      if (error instanceof AdminOperationError) {
+        renderAllSettingsPage(req, res, options.consoleService, 503, safeAdminError(error));
+        return;
+      }
       next(error);
     }
   });

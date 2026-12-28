@@ -7,6 +7,7 @@ const {
   forceSendCountdownMessage,
   sendCountdownMessage,
   renderCountdownMessage,
+  updateBotProfile,
 } = require('../dist/services/discord/functions/CountdownFunctions.js');
 
 function jstDateString(daysFromToday) {
@@ -93,4 +94,24 @@ test('only sends scheduled notifications on configured remaining days', async (t
   config.notionConfigs.set('countdown_notify_days', '30,1,0');
   await sendCountdownMessage(services);
   assert.equal(sends.length, 1);
+});
+
+test('skips the bot profile without a countdown but rejects an invalid date', () => {
+  const activities = [];
+  const discord = { client: { user: { setActivity: (message) => activities.push(message) } } };
+
+  for (const key of ['countdown_title', 'countdown_date']) {
+    setCountdownConfig({ [key]: '' });
+    assert.equal(updateBotProfile(discord), false);
+    config.notionConfigs.delete(key);
+    assert.equal(updateBotProfile(discord), false);
+  }
+  assert.deepEqual(activities, []);
+
+  setCountdownConfig({ countdown_date: 'not-a-date' });
+  assert.throws(() => updateBotProfile(discord), /無効な日付/);
+
+  setCountdownConfig();
+  assert.equal(updateBotProfile(discord), true);
+  assert.deepEqual(activities, ['テスト演奏会まで 7 日']);
 });

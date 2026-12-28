@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { config, configService } from './config';
+import { config, ConfigEffectHandlers, configService } from './config';
 import { env } from './env';
 import { CronService } from './services/cron/CronService';
 import { DiscordService } from './services/discord/discordService';
@@ -15,6 +15,24 @@ import { logger } from './utils/logger';
 
 export function formatDiscordLogMessage(logMessage: LogMessage): string {
   return `[${logMessage.level}] ${logMessage.message}`;
+}
+
+/** 設定の変更や再読込を、実行中の各サービスへ反映する処理。失敗は例外で伝える。 */
+export function createConfigEffectHandlers({
+  notion,
+  discord,
+  sesame,
+}: Required<Services>): Required<ConfigEffectHandlers> {
+  return {
+    'bot-profile': () => updateBotProfile(discord),
+    'practice-template': async () => {
+      // reload は失敗しても例外を投げず、以前のテンプレートを使い続ける。
+      const result = await notion.practiceTemplateService.reload();
+      if (!result.updated) throw new Error(result.message);
+    },
+    sesame: () => sesame.reloadConfiguration(),
+    reminder: () => notion.reloadReminderService(),
+  };
 }
 
 // メイン処理
@@ -47,12 +65,13 @@ export const initializeServices = async () => {
     });
 
     // ログイン直後の /reload でも反映されるよう、起動より先に登録する。
-    configService.setEffectHandlers({
-      'bot-profile': () => updateBotProfile(discordService),
-      'practice-template': () => notionService.practiceTemplateService.reload(),
-      sesame: () => sesameService.reloadConfiguration(),
-      reminder: () => notionService.reloadReminderService(),
-    });
+    configService.setEffectHandlers(
+      createConfigEffectHandlers({
+        notion: notionService,
+        discord: discordService,
+        sesame: sesameService,
+      })
+    );
 
     // DiscordService（Client を起動する）
     await discordService.start();
