@@ -11,6 +11,7 @@ import { CONFIG_DEFINITIONS, config, configService } from '../../config';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { notifyPractice, remindPracticesToChannel } from '../notion/practiceFunctions';
+import { hasAdminRole, isAdminRoleName } from './authorization';
 import { handleBreakoutRoomCommand } from './commands/BreakoutRoomCommand';
 import { handleCountdownCommand } from './commands/CountdownCommand';
 import { handleDeleteChannelCommand } from './commands/DeleteChannelCommand';
@@ -19,8 +20,6 @@ import { handleSesameStatusCommand } from './commands/SesameCommand';
 import { handleUpdateBotProfileCommand } from './commands/UpdateBotProfileCommand';
 import { handleVersionCommand } from './commands/VersionCommand';
 import { showReminderDashboard } from './reminderInteractions';
-
-const AUTHORIZED_SLASH_COMMAND_ROLES = new Set(['運営', '事務', '技術']);
 
 const slashCommands = [
   new SlashCommandBuilder()
@@ -477,13 +476,11 @@ function hasAuthorizedSlashCommandRole(
   const memberRoles = interaction.member.roles;
   if (Array.isArray(memberRoles)) {
     return memberRoles.some((roleId) =>
-      AUTHORIZED_SLASH_COMMAND_ROLES.has(interaction.guild!.roles.cache.get(roleId)?.name ?? '')
+      isAdminRoleName(interaction.guild!.roles.cache.get(roleId)?.name)
     );
   }
 
-  return [...memberRoles.cache.values()].some((role) =>
-    AUTHORIZED_SLASH_COMMAND_ROLES.has(role.name)
-  );
+  return hasAdminRole({ roles: memberRoles });
 }
 
 export async function handleSlashCommand(

@@ -97,16 +97,30 @@ async function retrieveParentChannel(channelName: string, guild: Guild) {
     console.error(error);
   }
 
-  console.log(`チャンネル名 ${channelName} が見つかりませんでした`);
   return null;
 }
 
-async function getRelayGuild(client: Client): Promise<Guild | null> {
+function getRelayGuildId(): string | undefined {
   const guildId = env.DISCORD_VOID_GUILD_ID?.trim();
-  if (!guildId || !/^\d{17,20}$/.test(guildId)) {
-    logger.error('DISCORD_VOID_GUILD_ID が未設定または不正なため、メッセージを中継できません');
-    return null;
+  return guildId && /^\d{17,20}$/.test(guildId) ? guildId : undefined;
+}
+
+/**
+ * 中継が無効な理由を起動時に1回だけ記録する。
+ * メッセージごとに記録すると、未設定の環境でログがあふれるため。
+ */
+export function logRelayAvailability(): void {
+  if (getRelayGuildId()) return;
+  if (env.DISCORD_VOID_GUILD_ID?.trim()) {
+    logger.error('DISCORD_VOID_GUILD_ID が不正なため、メッセージの中継を停止します');
+  } else {
+    logger.info('DISCORD_VOID_GUILD_ID が未設定のため、メッセージの中継は無効です');
   }
+}
+
+async function getRelayGuild(client: Client): Promise<Guild | null> {
+  const guildId = getRelayGuildId();
+  if (!guildId) return null;
 
   const guild = await client.guilds.fetch({ guild: guildId }).catch(() => null);
 
@@ -134,7 +148,6 @@ async function getParentChannel(message: Message): Promise<TextChannel | null> {
 
     // TextChannel を取得
     const parentChannelName = generateParentChannelName(message);
-    console.log('Parent Channel Name:', parentChannelName);
 
     let parentChannel = await retrieveParentChannel(parentChannelName, guild);
 
@@ -162,7 +175,6 @@ async function getThreadChannel(message: Message): Promise<ThreadChannel | null>
 
     // ThreadChannel を取得
     const threadName = generateThreadName(message);
-    console.log('Thread Name:', threadName);
 
     let thread = parentChannel.threads.cache.find((t) => t.name === threadName) as ThreadChannel;
 
@@ -196,6 +208,7 @@ export async function relayMessage(message: Message) {
   ) {
     return;
   }
+  if (!getRelayGuildId()) return;
 
   try {
     const { author } = message;
@@ -205,22 +218,19 @@ export async function relayMessage(message: Message) {
 
     const webhook = await getWebhookInChannel(threadChannel);
 
-    if (threadChannel) {
-      const options = {
-        content,
-        allowedMentions: { parse: [], repliedUser: false },
-        username: author.globalName ?? message.author.username,
-        avatarURL: author.displayAvatarURL(),
-        threadId: threadChannel.id,
-        files: message.attachments.map((attachment) => attachment.url),
-      };
-      console.log(options);
-      await webhook.send(options);
+    await webhook.send({
+      content,
+      allowedMentions: { parse: [], repliedUser: false },
+      username: author.globalName ?? message.author.username,
+      avatarURL: author.displayAvatarURL(),
+      threadId: threadChannel.id,
+      files: message.attachments.map((attachment) => attachment.url),
+    });
 
-      console.log('Message relayed successfully');
-    } else {
-      console.log('Channel not found');
-    }
+    // 本文・表示名・添付URLは個人情報を含むため、ログには残さない。
+    logger.info(
+      `メッセージを中継しました: message=${message.id}, attachments=${message.attachments.size}`
+    );
   } catch (error) {
     console.error(
       `Failed to relay message: ${error instanceof Error ? error.message : String(error)}`

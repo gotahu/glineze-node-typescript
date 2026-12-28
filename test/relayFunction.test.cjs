@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { inspect } = require('node:util');
 
 const { ChannelType, Collection, MessageType } = require('discord.js');
 const { env } = require('../dist/env.js');
@@ -10,14 +11,12 @@ const { relayMessage } = relay;
 
 test('does not fetch a guild list when DISCORD_VOID_GUILD_ID is missing', async (t) => {
   const originalGuildId = env.DISCORD_VOID_GUILD_ID;
-  const originalLoggerError = logger.error;
   t.after(() => {
     env.DISCORD_VOID_GUILD_ID = originalGuildId;
-    logger.error = originalLoggerError;
   });
 
   env.DISCORD_VOID_GUILD_ID = '';
-  logger.error = async () => {};
+  const errors = t.mock.method(logger, 'error', async () => {});
 
   let fetchCalled = false;
   const message = {
@@ -36,6 +35,61 @@ test('does not fetch a guild list when DISCORD_VOID_GUILD_ID is missing', async 
   await relayMessage(message);
 
   assert.equal(fetchCalled, false);
+  assert.equal(errors.mock.callCount(), 0);
+});
+
+test('reports a missing or malformed relay destination when asked at startup', (t) => {
+  const originalGuildId = env.DISCORD_VOID_GUILD_ID;
+  t.after(() => {
+    env.DISCORD_VOID_GUILD_ID = originalGuildId;
+  });
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const infos = t.mock.method(logger, 'info', async () => {});
+
+  env.DISCORD_VOID_GUILD_ID = undefined;
+  relay.logRelayAvailability();
+  assert.deepEqual([infos.mock.callCount(), errors.mock.callCount()], [1, 0]);
+
+  env.DISCORD_VOID_GUILD_ID = 'not-an-id';
+  relay.logRelayAvailability();
+  assert.deepEqual([infos.mock.callCount(), errors.mock.callCount()], [1, 1]);
+
+  env.DISCORD_VOID_GUILD_ID = '123456789012345678';
+  relay.logRelayAvailability();
+  assert.deepEqual([infos.mock.callCount(), errors.mock.callCount()], [1, 1]);
+});
+
+test('does not mistake a message without a guild for the relay destination', async (t) => {
+  const originalGuildId = env.DISCORD_VOID_GUILD_ID;
+  t.after(() => {
+    env.DISCORD_VOID_GUILD_ID = originalGuildId;
+  });
+  env.DISCORD_VOID_GUILD_ID = undefined;
+  const send = t.mock.method(relay, 'relayMessage', async () => {});
+
+  await new MessageHandler({}).handleMessageUpdate(
+    { editedTimestamp: null },
+    { channel: { type: ChannelType.GuildText }, editedTimestamp: 1000 }
+  );
+
+  assert.equal(send.mock.callCount(), 1);
+});
+
+test('never replies with the server address to a GLOBALIP post', async (t) => {
+  t.mock.method(relay, 'relayMessage', async () => {});
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('no external request'));
+  const replies = [];
+  await new MessageHandler({ discord: { incrementMessageCount() {} } }).handleMessageCreate({
+    author: { bot: false },
+    guild: { id: 'source-guild' },
+    channel: { isDMBased: () => false },
+    type: MessageType.Default,
+    content: 'GLOBALIP',
+    reply: async (content) => replies.push(content),
+  });
+
+  assert.deepEqual(replies, []);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('uses the fetched relay channel and sends mentions as plain text', async (t) => {
@@ -107,10 +161,18 @@ test('uses the fetched relay channel and sends mentions as plain text', async (t
     attachments: new Collection(),
   };
 
+  message.attachments.set('attachment', { url: 'https://cdn.example.com/private.png' });
+  const output = [];
+  for (const method of ['log', 'info', 'error', 'warn']) {
+    t.mock.method(globalThis.console, method, (...args) => output.push(inspect(args)));
+  }
   await relayMessage(message);
 
   assert.equal(createCalled, false);
   assert.equal(sentOptions.content, 'relay me');
+  assert.deepEqual(sentOptions.files, ['https://cdn.example.com/private.png']);
+  assert.ok(output.length > 0);
+  assert.doesNotMatch(output.join('\n'), /relay me|private\.png|general/);
 
   const userId = '111111111111111111';
   const otherUserId = '222222222222222222';

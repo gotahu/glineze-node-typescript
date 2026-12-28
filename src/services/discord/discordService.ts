@@ -14,6 +14,7 @@ import { NotionService } from '../notion/notionService';
 import { SesameService } from '../sesame/sesameService';
 import { handleReactionAdd } from './discordInteraction';
 import { updateBotProfile } from './functions/CountdownFunctions';
+import { logRelayAvailability } from './functions/RelayFunction';
 import { MessageHandler } from './messageHandler';
 import { SesameDiscordService } from './sesameDiscordService';
 import { handleThreadMembersUpdate } from './threadMember';
@@ -219,6 +220,7 @@ export class DiscordService {
   public async start(): Promise<void> {
     const LOGIN_TIMEOUT_MS = 15000; // 30秒のタイムアウト
     logger.info('Discord BOT のログインを試みます。');
+    logRelayAvailability();
 
     const DISCORD_BOT_TOKEN = env.DISCORD_BOT_TOKEN;
 
