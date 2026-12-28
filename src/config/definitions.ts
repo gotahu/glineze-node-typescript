@@ -13,7 +13,6 @@ export type ConfigDefinition = {
   category: ConfigCategory;
   input: ConfigInput;
   secret?: boolean;
-  editable?: boolean;
   effect?: ConfigEffect;
   schema: z.ZodType<string>;
 };

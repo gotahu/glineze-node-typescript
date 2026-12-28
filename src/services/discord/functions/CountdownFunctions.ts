@@ -1,6 +1,6 @@
 import { tz, TZDate } from '@date-fns/tz';
 import { differenceInDays, parseISO, startOfDay } from 'date-fns';
-import { ActivityType, TextChannel } from 'discord.js';
+import { ActivityType } from 'discord.js';
 import { config } from '../../../config';
 import { Services } from '../../../types/types';
 import { isValidDateString } from '../../../utils/dateUtils';
@@ -128,38 +128,23 @@ async function forceSendCountdownMessage(services: Services): Promise<void> {
 }
 
 /**
- * チャンネルトピックを更新
+ * ボットのプロフィールを更新する。
+ * カウントダウンが未設定なら何もせず false を返す。設定値が不正な場合は例外を投げる。
  */
-async function updateChannelTopic(discord: DiscordService): Promise<void> {
-  try {
-    const channelId = config.getConfig('discord_general_channelid');
-    const channel = discord.client.channels.cache.get(channelId) as TextChannel;
-
-    if (!channel) {
-      throw new Error('指定されたチャンネルが見つかりません');
-    }
-
-    const eventTitle = config.getConfig('countdown_title');
-    const { message } = calculateEventStatus(calculateDiffBetweenTodayAndEventDate(), eventTitle);
-
-    await channel.setTopic(message);
-    logger.info(`チャンネルトピックを更新しました: ${message}`);
-  } catch (error) {
-    logger.error('チャンネルトピックの更新に失敗しました', { error });
-    throw error;
+function updateBotProfile(discord: DiscordService): boolean {
+  const configs = config.getAllConfigs();
+  const eventTitle = configs.get('countdown_title')?.trim();
+  if (!eventTitle || !configs.get('countdown_date')?.trim()) {
+    logger.info('カウントダウンが未設定のため、ボットのステータスは更新しません');
+    return false;
   }
-}
 
-/**
- * ボットのプロフィールを更新
- */
-function updateBotProfile(discord: DiscordService): void {
   try {
-    const eventTitle = config.getConfig('countdown_title');
     const { message } = calculateEventStatus(calculateDiffBetweenTodayAndEventDate(), eventTitle);
 
     discord.client.user?.setActivity(message, { type: ActivityType.Custom });
     logger.info(`ボットのステータスを更新しました: ${message}`);
+    return true;
   } catch (error) {
     logger.error('ボットプロフィールの更新に失敗しました', { error });
     throw error;
@@ -172,5 +157,4 @@ export {
   renderCountdownMessage,
   sendCountdownMessage,
   updateBotProfile,
-  updateChannelTopic,
 };

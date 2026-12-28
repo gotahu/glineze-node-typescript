@@ -35,10 +35,10 @@ export class SesameDiscordService {
    * ボイスチャンネルの権限を全員の閲覧を許可し、接続を許可しないように更新します
    * @param voiceChannel
    */
-  public updateChannelPermission(voiceChannel: VoiceChannel) {
+  public async updateChannelPermission(voiceChannel: VoiceChannel): Promise<void> {
     // ボイスチャンネルの権限を編集する処理
     // 全員の閲覧を許可し、接続を許可しない
-    voiceChannel.permissionOverwrites.edit(voiceChannel.guild.id, {
+    await voiceChannel.permissionOverwrites.edit(voiceChannel.guild.id, {
       ViewChannel: true,
       Connect: false,
     });
@@ -73,8 +73,12 @@ export class SesameDiscordService {
         );
       }
 
-      // ボイスチャンネルの権限を編集
-      this.updateChannelPermission(voiceChannel);
+      // ボイスチャンネルの権限を編集。失敗しても、施錠状態の表示は更新する
+      try {
+        await this.updateChannelPermission(voiceChannel);
+      } catch (error) {
+        logger.error(`ボイスチャンネル ${voiceChannel.id} の権限を更新できませんでした`, { error });
+      }
 
       // ボイスチャンネルの名前を取得
       const channelName = `倉庫｜${sesame.getSesameLockStatusMessage(lockStatus)}`;

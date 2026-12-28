@@ -9,6 +9,13 @@ import {
 import { ConfigRepository } from './repository';
 import { ConfigStore } from './store';
 
+const EFFECT_LABELS: Record<ConfigEffect, string> = {
+  'bot-profile': 'Botのプロフィール',
+  'practice-template': '練習連絡テンプレート',
+  sesame: 'Sesame',
+  reminder: 'リマインダー',
+};
+
 export type ConfigEffectHandlers = Partial<Record<ConfigEffect, () => unknown | Promise<unknown>>>;
 
 export class ConfigService {
@@ -32,14 +39,9 @@ export class ConfigService {
   public async initialize(): Promise<void> {
     logger.info('Config の初期化を開始します。');
     try {
-      const snapshot = await this.repository.load();
-      this.store.replace(snapshot.values);
-      this.lastReloadAt = new Date();
-      this.lastReloadError = undefined;
-      logger.info(`Config を Notion から ${snapshot.values.size} 件読み込みました。`);
+      await this.loadIntoStore();
+      logger.info(`Config を Notion から ${this.store.getAll().size} 件読み込みました。`);
     } catch (error) {
-      this.lastReloadAt = new Date();
-      this.lastReloadError = 'Notion から設定を再読込できませんでした。';
       logger.error('Config の初期化に失敗しました。');
       throw new Error('Failed to initialize configuration', { cause: error });
     }
@@ -50,25 +52,7 @@ export class ConfigService {
    * 複数プロセスで同じ設定データベースを共有する場合の同期に使用します。
    */
   public async refresh(): Promise<string[]> {
-    let snapshot: Awaited<ReturnType<ConfigRepository['load']>>;
-    try {
-      snapshot = await this.repository.load();
-    } catch (error) {
-      this.lastReloadAt = new Date();
-      this.lastReloadError = 'Notion から設定を再読込できませんでした。';
-      throw error;
-    }
-
-    const previous = new Map(this.store.getAll());
-    const changedKeys = new Set<string>();
-    for (const key of new Set([...previous.keys(), ...snapshot.values.keys()])) {
-      if (previous.get(key) !== snapshot.values.get(key)) changedKeys.add(key);
-    }
-
-    this.store.replace(snapshot.values);
-    this.lastReloadAt = new Date();
-    this.lastReloadError = undefined;
-
+    const changedKeys = await this.loadIntoStore();
     if (changedKeys.size === 0) return [];
 
     const effects = new Set<ConfigEffect>();
@@ -82,6 +66,42 @@ export class ConfigService {
     logger.info(`Config の変更を Notion から同期しました: ${[...changedKeys].join(', ')}`);
     await this.runEffects(effects);
     return [...changedKeys];
+  }
+
+  /**
+   * 利用者の操作による再読込。値の差分にかかわらず、登録済みの処理をすべて実行します。
+   * テンプレート本文のように、設定値が同じでも読み直す必要があるものを含むためです。
+   */
+  public async reload(): Promise<void> {
+    await this.loadIntoStore();
+    logger.info('Config を Notion から再読込しました。');
+    await this.runEffects(
+      new Set(Object.keys(this.effectHandlers) as ConfigEffect[]),
+      '設定は再読込しましたが、次の項目に反映できませんでした'
+    );
+  }
+
+  /** Notion の値でストアを置き換え、変わったキーを返します。 */
+  private async loadIntoStore(): Promise<Set<string>> {
+    let values: ReadonlyMap<string, string>;
+    try {
+      ({ values } = await this.repository.load());
+    } catch (error) {
+      this.lastReloadAt = new Date();
+      this.lastReloadError = 'Notion から設定を再読込できませんでした。';
+      throw error;
+    }
+
+    const previous = this.store.getAll();
+    const changedKeys = new Set<string>();
+    for (const key of new Set([...previous.keys(), ...values.keys()])) {
+      if (previous.get(key) !== values.get(key)) changedKeys.add(key);
+    }
+
+    this.store.replace(values);
+    this.lastReloadAt = new Date();
+    this.lastReloadError = undefined;
+    return changedKeys;
   }
 
   public get(key: string): string {
@@ -123,8 +143,21 @@ export class ConfigService {
       }
     } catch (error) {
       if (updatedCount === 0) throw error;
-      logger.error('Config の更新に失敗したため、Notion から再読込します。');
-      await this.initialize();
+      logger.error('Config の更新に失敗したため、Notion から再読込します。', { error });
+      try {
+        // 保存できた項目の処理も実行されるよう、差分を反映する refresh を使う。
+        await this.refresh();
+      } catch (refreshError) {
+        // 反映の失敗は runEffects が記録する。読込の失敗は、元のエラーを隠さずに伝える。
+        if (!(refreshError instanceof ConfigEffectError)) {
+          logger.error('Config の再読込にも失敗しました。', { error: refreshError });
+          throw new ConfigPartialUpdateError(
+            [...normalized.keys()],
+            { cause: error },
+            '設定の一部が更新された可能性があります。Notion からの再読込にも失敗しました。'
+          );
+        }
+      }
       throw new ConfigPartialUpdateError([...normalized.keys()], { cause: error });
     }
 
@@ -133,7 +166,10 @@ export class ConfigService {
     await this.runEffects(effects);
   }
 
-  private async runEffects(effects: ReadonlySet<ConfigEffect>): Promise<void> {
+  private async runEffects(
+    effects: ReadonlySet<ConfigEffect>,
+    failureMessage?: string
+  ): Promise<void> {
     const scheduledEffects = [...effects];
     const effectResults = await Promise.allSettled(
       scheduledEffects.map(async (effect) => {
@@ -141,12 +177,16 @@ export class ConfigService {
         return effect;
       })
     );
-    const failedEffects = effectResults.flatMap((result, index) =>
-      result.status === 'rejected' ? [scheduledEffects[index]] : []
-    );
-    if (failedEffects.length > 0) {
-      throw new ConfigEffectError(failedEffects);
-    }
+    const failedEffects: ConfigEffect[] = [];
+    effectResults.forEach((result, index) => {
+      if (result.status !== 'rejected') return;
+      const effect = scheduledEffects[index];
+      failedEffects.push(effect);
+      logger.error(`設定の変更を${EFFECT_LABELS[effect]}に反映できませんでした。`, {
+        error: result.reason,
+      });
+    });
+    if (failedEffects.length > 0) throw new ConfigEffectError(failedEffects, failureMessage);
   }
 
   public getDefinitions(
@@ -163,16 +203,20 @@ export class ConfigService {
 export class ConfigPartialUpdateError extends Error {
   constructor(
     public readonly attemptedKeys: string[],
-    options?: ErrorOptions
+    options?: ErrorOptions,
+    message = '設定の一部が更新された可能性があります。Notion から再読込しました。'
   ) {
-    super('設定の一部が更新された可能性があります。Notion から再読込しました。', options);
+    super(message, options);
     this.name = 'ConfigPartialUpdateError';
   }
 }
 
 export class ConfigEffectError extends Error {
-  constructor(public readonly failedEffects: ConfigEffect[]) {
-    super('設定は保存されましたが、関連サービスへの反映に失敗しました。');
+  constructor(
+    public readonly failedEffects: ConfigEffect[],
+    message = '設定は保存しましたが、次の項目に反映できませんでした'
+  ) {
+    super(`${message}: ${failedEffects.map((effect) => EFFECT_LABELS[effect]).join('、')}`);
     this.name = 'ConfigEffectError';
   }
 }

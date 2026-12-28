@@ -149,7 +149,6 @@ Configuration DBの再読込ボタンを置く。
 - 入力UIの種類
 - 秘密値かどうか
 - 更新後に必要な副作用
-- 管理画面から編集可能かどうか
 
 文字列による`getConfig('...')`の直接利用を段階的に減らし、Discordコマンドと管理画面の検証を共通化する。
 
@@ -244,8 +243,10 @@ CSSはnpmで取り込み、自サイトから配信する。管理画面から�
 | ------ | ---------------------------------- | ----------------- | -------------------------- |
 | GET    | `/admin/login`                     | トークン          | トークンをセッションへ交換 |
 | GET    | `/admin`                           | セッション        | ダッシュボード             |
-| GET    | `/admin/settings/:category`        | セッション        | 設定画面                   |
-| POST   | `/admin/settings/:category`        | セッション + CSRF | 設定更新                   |
+| GET    | `/admin/settings`                  | セッション        | 設定画面                   |
+| POST   | `/admin/settings`                  | セッション + CSRF | 設定の一括更新             |
+| GET    | `/admin/settings/:category`        | セッション        | 設定画面の該当箇所へ転送   |
+| POST   | `/admin/settings/:category`        | セッション + CSRF | カテゴリ単位の設定更新     |
 | POST   | `/admin/actions/reload-config`     | セッション + CSRF | 設定再読込                 |
 | POST   | `/admin/actions/reload-template`   | セッション + CSRF | テンプレート再読込         |
 | POST   | `/admin/actions/rotate-login-link` | セッション + CSRF | ログインリンク手動更新     |
@@ -255,8 +256,8 @@ CSSはnpmで取り込み、自サイトから配信する。管理画面から�
 
 ## 10. UI方針
 
-- EtaまたはEJSによるサーバーサイドレンダリング
-- Pico CSSをnpm依存として取り込み、静的ファイルとして配信
+- Etaによるサーバーサイドレンダリング
+- デジタル庁デザインシステム（DADS）の指針に沿った専用CSSを`adminStyles.ts`から配信
 - JavaScriptが無効でも主要操作を完了できるフォーム
 - モバイル表示対応
 - 保存前に変更対象を明確に表示

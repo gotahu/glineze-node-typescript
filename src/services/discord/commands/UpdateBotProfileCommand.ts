@@ -10,11 +10,15 @@ export async function handleUpdateBotProfileCommand(
   const { discord } = services;
 
   if (!discord) {
-    message.reply('Discord service not available');
+    await message.reply('Discord service not available');
     return;
   }
 
-  updateBotProfile(discord);
+  const updated = updateBotProfile(discord);
 
-  message.reply('BOTプロフィールを更新しました');
+  await message.reply(
+    updated
+      ? 'BOTプロフィールを更新しました'
+      : 'カウントダウンのタイトルまたは日付が未設定のため、BOTプロフィールは更新していません'
+  );
 }

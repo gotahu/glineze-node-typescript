@@ -7,10 +7,15 @@ import {
   MessageFlags,
   SlashCommandBuilder,
 } from 'discord.js';
-import { CONFIG_DEFINITIONS, config, configService } from '../../config';
+import { CONFIG_DEFINITIONS, config, configService, isSensitiveConfigKey } from '../../config';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
-import { notifyPractice, remindPracticesToChannel } from '../notion/practiceFunctions';
+import {
+  notifyPractice,
+  PracticeReminderResult,
+  remindPracticesToChannel,
+} from '../notion/practiceFunctions';
+import { hasAdminRole, isAdminRoleName } from './authorization';
 import { handleBreakoutRoomCommand } from './commands/BreakoutRoomCommand';
 import { handleCountdownCommand } from './commands/CountdownCommand';
 import { handleDeleteChannelCommand } from './commands/DeleteChannelCommand';
@@ -19,8 +24,6 @@ import { handleSesameStatusCommand } from './commands/SesameCommand';
 import { handleUpdateBotProfileCommand } from './commands/UpdateBotProfileCommand';
 import { handleVersionCommand } from './commands/VersionCommand';
 import { showReminderDashboard } from './reminderInteractions';
-
-const AUTHORIZED_SLASH_COMMAND_ROLES = new Set(['運営', '事務', '技術']);
 
 const slashCommands = [
   new SlashCommandBuilder()
@@ -271,13 +274,7 @@ const slashCommands = [
 export const slashCommandData = slashCommands.map((command) => command.toJSON());
 
 function displayValue(key: string, value: string): string {
-  const definition = Object.hasOwn(CONFIG_DEFINITIONS, key)
-    ? CONFIG_DEFINITIONS[key as keyof typeof CONFIG_DEFINITIONS]
-    : undefined;
-  const sensitive =
-    (definition && 'secret' in definition && definition.secret) ||
-    /(token|api[_-]?key|secret|password|credential|privatekey|publickey|webhook)/i.test(key);
-  return sensitive ? '••••••••' : value;
+  return isSensitiveConfigKey(key) ? '••••••••' : value;
 }
 
 function splitMessage(content: string, maxLength = 1900): string[] {
@@ -316,7 +313,8 @@ async function handleConfigCommand(interaction: ChatInputCommandInteraction) {
       });
     const chunks = splitMessage(lines.join('\n') || '設定はありません。');
     await interaction.editReply(chunks.shift()!);
-    for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+    for (const chunk of chunks)
+      await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -329,7 +327,8 @@ async function handleConfigCommand(interaction: ChatInputCommandInteraction) {
     }
     const chunks = splitMessage(`\`${key}\`: ${displayValue(key, value)}`);
     await interaction.editReply(chunks.shift()!);
-    for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+    for (const chunk of chunks)
+      await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -449,7 +448,31 @@ async function handlePracticeTemplateCommand(
     .join('\n\n');
   const chunks = splitMessage(preview);
   await interaction.editReply(chunks.shift()!);
-  for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+  for (const chunk of chunks)
+    await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
+}
+
+function describePracticeReminderResult(result: PracticeReminderResult): string {
+  const { practiceCount, sentCount, failedCount, invalidFacilityCount } = result;
+  const lines: string[] = [];
+  if (practiceCount === 0) {
+    lines.push('場所取りリマインドの対象になる練習はないため、送信しませんでした。');
+  } else if (failedCount === 0) {
+    lines.push(`場所取りのリマインドを ${sentCount} 件送信しました。`);
+  } else if (sentCount === 0) {
+    lines.push(`場所取りのリマインド ${practiceCount} 件の送信に、すべて失敗しました。`);
+  } else {
+    lines.push(
+      `場所取りのリマインド ${practiceCount} 件のうち ${sentCount} 件を送信し、${failedCount} 件は失敗しました。` +
+        '再実行すると、送信済みの分も重複して届きます。'
+    );
+  }
+  if (invalidFacilityCount > 0) {
+    lines.push(
+      `施設名またはリマインド日数を読み取れない施設が ${invalidFacilityCount} 件あり、確認できませんでした。`
+    );
+  }
+  return lines.join('\n');
 }
 
 function createMessageAdapter(interaction: ChatInputCommandInteraction, content: string) {
@@ -477,13 +500,11 @@ function hasAuthorizedSlashCommandRole(
   const memberRoles = interaction.member.roles;
   if (Array.isArray(memberRoles)) {
     return memberRoles.some((roleId) =>
-      AUTHORIZED_SLASH_COMMAND_ROLES.has(interaction.guild!.roles.cache.get(roleId)?.name ?? '')
+      isAdminRoleName(interaction.guild!.roles.cache.get(roleId)?.name)
     );
   }
 
-  return [...memberRoles.cache.values()].some((role) =>
-    AUTHORIZED_SLASH_COMMAND_ROLES.has(role.name)
-  );
+  return hasAdminRole({ roles: memberRoles });
 }
 
 export async function handleSlashCommand(
@@ -588,8 +609,11 @@ export async function handleSlashCommand(
         break;
       case 'practice-remind':
         if (!interaction.channelId) throw new Error('送信先チャンネルを取得できませんでした。');
-        await remindPracticesToChannel(services, interaction.channelId);
-        await interaction.editReply('場所取りのリマインドを送信しました。');
+        await interaction.editReply(
+          describePracticeReminderResult(
+            await remindPracticesToChannel(services, interaction.channelId)
+          )
+        );
         return;
       case 'practice-notify': {
         const subcommand = interaction.options.getSubcommand();

@@ -79,6 +79,7 @@ export class PracticeTemplateService {
   private template = DEFAULT_PRACTICE_ANNOUNCEMENT_TEMPLATE;
   private source: 'builtin' | 'notion' = 'builtin';
   private templatePageId?: string;
+  private lastReload?: PracticeTemplateReloadResult;
 
   constructor(private readonly client: Client) {}
 
@@ -99,7 +100,17 @@ export class PracticeTemplateService {
     return this.template;
   }
 
+  /** 直近の再読込の結果。一度も再読込していなければ、現在の状態を返す。 */
+  public getLastReloadResult(): PracticeTemplateReloadResult {
+    return this.lastReload ?? this.getStatus();
+  }
+
   public async reload(): Promise<PracticeTemplateReloadResult> {
+    this.lastReload = await this.loadTemplate();
+    return this.lastReload;
+  }
+
+  private async loadTemplate(): Promise<PracticeTemplateReloadResult> {
     const pageId = config.getAllConfigs().get(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY)?.trim();
 
     if (!pageId) {

@@ -49,12 +49,22 @@ async function handleReactionCollection(
   const collector = createReactionCollector(replyMessage, lastMessage);
 
   collector.on('collect', async () => {
-    await handleMemberDeletion(thread, addedMembers);
+    try {
+      await handleMemberDeletion(thread, addedMembers);
+    } catch (error) {
+      logger.error('誤って追加されたスレッドメンバーの削除処理に失敗しました', { error });
+    }
   });
 
-  collector.on('end', async () => {
-    await replyMessage.delete();
-    logger.info('リアクションの収集が終了しました。スレッドメンバー確認メッセージを削除します。');
+  collector.on('end', async (_collected, reason) => {
+    // messageDelete や threadDelete など、確認メッセージがすでに消えている場合は何もしない。
+    if (reason.endsWith('Delete')) return;
+    try {
+      await replyMessage.delete();
+      logger.info('リアクションの収集が終了したため、スレッドメンバー確認メッセージを削除しました');
+    } catch (error) {
+      logger.error('スレッドメンバー確認メッセージを削除できませんでした', { error });
+    }
   });
 }
 
@@ -99,4 +109,4 @@ async function removeThreadMembers(
   );
 }
 
-export { handleThreadMembersUpdate, removeThreadMembers };
+export { handleReactionCollection, handleThreadMembersUpdate, removeThreadMembers };

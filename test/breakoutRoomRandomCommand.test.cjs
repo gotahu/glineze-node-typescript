@@ -83,3 +83,19 @@ test('moves members after confirmation', async () => {
   );
   assert.deepEqual(replies, ['メンバーをランダムにブレイクアウトルームに分配しました']);
 });
+
+test('waits for the moves and reports members that could not be moved', async () => {
+  const { message, moves, replies } = makeMessage();
+  const members = message.guild.voiceStates.cache.get('caller').channel.members;
+  members.get('member-1').voice.setChannel = async () => {
+    await new Promise((resolve) => globalThis.setImmediate(resolve));
+    throw new Error('Missing Permissions');
+  };
+
+  await handleBreakoutRoomCommand(message, ['random', 'confirm']);
+
+  assert.deepEqual(moves, [['member-2', 'breakout-room']]);
+  assert.deepEqual(replies, [
+    'メンバー 2 人のうち 1 人を、ブレイクアウトルームへ移動できませんでした',
+  ]);
+});

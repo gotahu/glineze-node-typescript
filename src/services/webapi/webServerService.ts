@@ -118,12 +118,6 @@ export class WebServerService {
         .json(this.getStatusSnapshot());
     });
 
-    this.app.get('/assets/status-operational.png', (_req, res) => {
-      res
-        .set('Cache-Control', 'public, max-age=31536000, immutable')
-        .sendFile('status-operational.png', { root: `${process.cwd()}/dist/assets` });
-    });
-
     this.app.get('/health', (_req, res) => {
       const { version, commit } = getBuildInfo();
       res

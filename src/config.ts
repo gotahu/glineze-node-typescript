@@ -12,14 +12,12 @@ export const configService = new ConfigService(
 export const config = {
   discord: {
     botToken: env.DISCORD_BOT_TOKEN,
-    relayWebhook: env.DISCORD_RELAY_WEBHOOK,
   },
   notion: {
     token: env.NOTION_TOKEN,
     configurationDatabaseId: env.NOTION_CONFIGURATION_DATABASEID,
   },
   app: { port: env.PORT },
-  repository: { path: env.REPOSITORY_PATH, branch: env.BRANCH },
   notionConfigs: configService.store.values,
   configurationPages: configService.repository.pages,
   initializeConfig: () => configService.initialize(),

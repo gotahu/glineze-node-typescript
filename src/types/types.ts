@@ -8,7 +8,6 @@ export type Services = {
   sesame?: SesameService;
 };
 
-export * from './discord';
 export * from './logger';
 export * from './notion';
 export * from './sesame';

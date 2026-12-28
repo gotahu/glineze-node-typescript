@@ -14,18 +14,18 @@ export async function handleBreakoutRoomCommand(message: Message, args: string[]
     return;
   }
   if (args.length < 1) {
-    message.reply({ content: '引数が不足しています' });
+    await message.reply({ content: '引数が不足しています' });
     return;
   }
   const subCommand = args[0];
   if (subCommand === 'create') {
     if (args.length < 2) {
-      message.reply({ content: '引数が不足しています' });
+      await message.reply({ content: '引数が不足しています' });
       return;
     }
     const number = parseInt(args[1]);
     if (isNaN(number)) {
-      message.reply({ content: '引数が不正です' });
+      await message.reply({ content: '引数が不正です' });
       return;
     }
     await createBreakoutRooms(message.guild, number);
@@ -37,7 +37,10 @@ export async function handleBreakoutRoomCommand(message: Message, args: string[]
       });
       return;
     }
-    await removeBreakoutRooms(message.guild);
+    const failedCount = await removeBreakoutRooms(message.guild);
+    if (failedCount > 0) {
+      await message.reply(`ブレイクアウトルーム ${failedCount} 件を削除できませんでした`);
+    }
     return;
   } else if (subCommand === 'random') {
     if (args.length !== 2 || args[1] !== 'confirm') {

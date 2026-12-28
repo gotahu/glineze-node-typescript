@@ -164,3 +164,49 @@ test('logs and contains an asynchronous practice notification failure', async (t
   assert.equal(errors.length, 1);
   assert.match(errors[0], /Error notify practice: Error: practice notification failed/);
 });
+
+test('waits for the Sesame update and contains its failures', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const updates = [];
+  let failure;
+  const cron = new CronService({
+    discord: {
+      sesameDiscordService: {
+        updateSesameStatusAllVoiceChannels: async (status) => {
+          await new Promise((resolve) => globalThis.setImmediate(resolve));
+          if (failure === 'update') throw new Error('Discord unavailable');
+          updates.push(status);
+        },
+      },
+    },
+    sesame: {
+      isEnabled: () => true,
+      getSesameDeviceStatus: async () => {
+        if (failure === 'status') throw new Error('Sesame unavailable');
+        return 'locked';
+      },
+    },
+  });
+
+  await cron.runSesameScheduler();
+  assert.deepEqual(updates, ['locked']);
+  for (failure of ['status', 'update']) await cron.runSesameScheduler();
+  assert.equal(errors.mock.callCount(), 2);
+});
+
+test('waits for the countdown message and contains its failure', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const scheduled = [];
+  patch(t, countdownFunctions, 'updateBotProfile', () => {});
+  patch(t, countdownFunctions, 'sendCountdownMessage', async () => {
+    await new Promise((resolve) => globalThis.setImmediate(resolve));
+    throw new Error('Discord unavailable');
+  });
+  const cron = new CronService({ discord: {} });
+  cron.schedule = (_expression, task) => scheduled.push(task);
+  cron.startCountdownScheduler();
+
+  await scheduled[0]();
+
+  assert.equal(errors.mock.callCount(), 1);
+});

@@ -1,11 +1,15 @@
-import axios from 'axios';
 import { ChannelType, DMChannel, Message, MessageType, PartialMessage } from 'discord.js';
-import { env } from '../../env';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { handleNotifyPracticesCommand } from './commands/PracticeCommand';
 import { replyShukinStatus } from './commands/ShukinCommand';
-import { relayMessage } from './functions/RelayFunction';
+import { getRelayGuildId, relayMessage } from './functions/RelayFunction';
+
+/** 中継先サーバーのIDが未設定のとき、サーバー不明のメッセージと誤って一致させない。 */
+function isRelayDestinationGuild(guildId: string | undefined): boolean {
+  const relayGuildId = getRelayGuildId();
+  return relayGuildId !== undefined && guildId === relayGuildId;
+}
 
 export class MessageHandler {
   constructor(private readonly services: Services) {}
@@ -29,7 +33,7 @@ export class MessageHandler {
         );
         await this.handleDMMessage(message);
       } else if (message.channel) {
-        if (message.guild?.id === env.DISCORD_VOID_GUILD_ID) return;
+        if (isRelayDestinationGuild(message.guild?.id)) return;
         await this.handleGuildMessage(message);
       }
     } catch (error) {
@@ -66,7 +70,6 @@ export class MessageHandler {
   private async handleGuildMessage(message: Message) {
     const { notion } = this.services;
 
-    // await relayMessageToDiscordWebhook(message);
     await relayMessage(message);
 
     // システムメッセージの場合
@@ -85,17 +88,6 @@ export class MessageHandler {
       return;
     }
 
-    // メッセージにGLOBALIPが含まれている場合
-    if (message.content.includes('GLOBALIP')) {
-      try {
-        const response = await axios.get('https://api.ipify.org?format=json');
-        const ip = response.data.ip;
-        message.reply(ip);
-      } catch (error) {
-        logger.error('Error fetching IP: ' + error);
-      }
-      return;
-    }
     // それ以外の場合（通常のチャンネルやスレッドでのメッセージ）
   }
 
@@ -108,7 +100,7 @@ export class MessageHandler {
     oldMessage: Message | PartialMessage,
     newMessage: Message | PartialMessage
   ): Promise<void> {
-    if (newMessage.guild?.id === env.DISCORD_VOID_GUILD_ID) return;
+    if (isRelayDestinationGuild(newMessage.guild?.id)) return;
     if (newMessage.channel?.type !== ChannelType.GuildText) return;
 
     // MessageUpdate also fires for metadata changes such as thread state and link previews.

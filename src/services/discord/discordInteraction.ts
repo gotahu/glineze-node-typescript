@@ -10,6 +10,7 @@ import {
 
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
+import { isGuildAdmin } from './authorization';
 
 export async function handleReactionAdd(
   reaction: MessageReaction | PartialMessageReaction,
@@ -25,13 +26,6 @@ export async function handleReactionAdd(
     discord.recordEmojiUsage(reaction.emoji.name);
   }
 
-  reaction.message.fetch().then((message) => {
-    const guildName = reaction.message.guild ? reaction.message.guild.name : 'DM';
-    logger.info(
-      `${guildName} で ${user.tag} が ${reaction.emoji.name} を ${message.cleanContent.slice(0, 50)} に対してリアクションしました`
-    );
-  });
-
   const reactedMessage = reaction.message.partial
     ? await fetchPartialMessage(reaction.message)
     : (reaction.message as Message);
@@ -46,29 +40,25 @@ export async function handleReactionAdd(
     return;
   }
 
-  const reactedMessageId = reaction.message.id;
+  logger.info(
+    `${reactedMessage.guild?.name ?? '不明なサーバー'} で ${user.tag} が ${reaction.emoji.name} を ${reactedMessage.cleanContent.slice(0, 50)} に対してリアクションしました`
+  );
 
-  if (reaction.emoji.name === '🗑️') {
-    try {
-      // メッセージIDからメッセージを取得
-      const channelId = reaction.message.channelId;
-      // チャンネルIDからチャンネルを取得
-      const channel = await reaction.client.channels.fetch(channelId);
-      if (!channel || !channel.isTextBased())
-        throw new Error('This channel is not a text channel.');
+  if (reaction.emoji.name === '🗑️') await deleteBotMessage(reactedMessage, user.id);
+}
 
-      // メッセージIDからメッセージを取得
-      const targetMessage = await channel.messages.fetch(reactedMessageId);
+/** Bot が送信したメッセージを、管理ロールを持つ人の操作に限って削除する。 */
+async function deleteBotMessage(message: Message, userId: string): Promise<void> {
+  if (message.author.id !== message.client.user.id) return;
 
-      // BOTが送信したメッセージでなければ無視する
-      if (targetMessage.author.id !== reaction.client.user.id) {
-        return;
-      }
-      // BOTが送信したメッセージを削除する
-      await targetMessage.delete();
-    } catch (error) {
-      console.error('Failed to delete the message:', error);
+  try {
+    if (!message.guild || !(await isGuildAdmin(message.guild, userId))) {
+      logger.info(`管理ロールがないため、メッセージ ${message.id} の削除を無視しました`);
+      return;
     }
+    await message.delete();
+  } catch (error) {
+    logger.error(`メッセージ ${message.id} を削除できませんでした`, { error });
   }
 }
 

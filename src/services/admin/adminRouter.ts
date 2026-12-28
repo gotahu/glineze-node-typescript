@@ -89,9 +89,6 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  router.get('/assets/pico.min.css', (_req, res) => {
-    res.type('text/css').sendFile(path.resolve(require.resolve('@picocss/pico/css/pico.min.css')));
-  });
   router.get('/assets/tabler-icons.css', (_req, res) => {
     res
       .type('text/css')
@@ -363,20 +360,28 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     }
   });
 
-  router.post('/actions/reload-config', async (_req, res, next) => {
+  router.post('/actions/reload-config', async (req, res, next) => {
     try {
       await options.consoleService.reloadConfig();
       logger.info('管理画面から設定を再読込しました（actor: notion-admin-session）。');
       res.redirect(303, '/admin/settings?result=config-reloaded#system');
     } catch (error) {
+      if (error instanceof ConfigEffectError) {
+        renderAllSettingsPage(req, res, options.consoleService, 503, safeAdminError(error));
+        return;
+      }
       next(error);
     }
   });
-  router.post('/actions/reload-template', async (_req, res, next) => {
+  router.post('/actions/reload-template', async (req, res, next) => {
     try {
       await options.consoleService.reloadPracticeTemplate();
       res.redirect(303, '/admin/settings?result=template-reloaded#practice');
     } catch (error) {
+      if (error instanceof AdminOperationError) {
+        renderAllSettingsPage(req, res, options.consoleService, 503, safeAdminError(error));
+        return;
+      }
       next(error);
     }
   });

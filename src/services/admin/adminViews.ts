@@ -465,7 +465,6 @@ export function renderSystemSettings(
     adminEnabled: '管理画面',
     discordTokenConfigured: 'Discord認証情報',
     notionTokenConfigured: 'Notion認証情報',
-    relayWebhookConfigured: 'Relay Webhook',
     branch: 'ブランチ',
   };
   const entries = Object.entries(status).map(([key, value]) => ({

@@ -208,3 +208,22 @@ test('updates the practice template only when its body changed', async () => {
   await subject.updatePracticeTemplate('次回は {{dateLabel}} {{timeText}}');
   assert.deepEqual(templateUpdates, ['次回は {{dateLabel}} {{timeText}}']);
 });
+
+test('reports a rejected template reload and no longer exposes the relay webhook status', async () => {
+  const subject = new AdminConsoleService(
+    {},
+    {
+      notion: {
+        practiceTemplateService: {
+          reload: async () => ({ updated: false, message: '採用できません' }),
+        },
+      },
+    }
+  );
+
+  await assert.rejects(
+    subject.reloadPracticeTemplate(),
+    (error) => error instanceof AdminOperationError && error.message === '採用できません'
+  );
+  assert.equal('relayWebhookConfigured' in subject.getSystemStatus(), false);
+});

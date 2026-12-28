@@ -19,10 +19,6 @@ export type AdminLoginLinkStatus = {
   error?: string;
 };
 
-type EditableLoginBlock =
-  | { type: 'paragraph'; paragraph: { rich_text: unknown[] } }
-  | { type: 'callout'; callout: { rich_text: unknown[] } };
-
 export class AdminLoginLinkService {
   private readonly status: AdminLoginLinkStatus = {};
 
@@ -97,9 +93,4 @@ export class InvalidAdminLoginBlockError extends Error {
     super('管理画面リンク用 Notion ブロックは paragraph または callout が必要です。');
     this.name = 'InvalidAdminLoginBlockError';
   }
-}
-
-export function isEditableLoginBlock(value: unknown): value is EditableLoginBlock {
-  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
-  return value.type === 'paragraph' || value.type === 'callout';
 }

@@ -208,10 +208,9 @@ export class CronService {
       }
 
       logger.info('Updating Sesame status (manual or scheduled)');
-      sesame.getSesameDeviceStatus().then((deviceStatus) => {
-        logger.debug(`Device status: ${JSON.stringify(deviceStatus, null, 2)}`);
-        sesameDiscordService.updateSesameStatusAllVoiceChannels(deviceStatus);
-      });
+      const deviceStatus = await sesame.getSesameDeviceStatus();
+      logger.debug(`Device status: ${JSON.stringify(deviceStatus, null, 2)}`);
+      await sesameDiscordService.updateSesameStatusAllVoiceChannels(deviceStatus);
     } catch (error) {
       logger.error(`onSesameScheduler: Error updating Sesame status: ${error}`);
     }
@@ -235,9 +234,9 @@ export class CronService {
     // 毎日0時1分に実行する
     this.schedule(
       '1 0 * * *',
-      () => {
+      async () => {
         this.runCountdownScheduler();
-        this.runSendCountdownMessage();
+        await this.runSendCountdownMessage();
       },
       { timezone: 'Asia/Tokyo' }
     );
@@ -262,7 +261,7 @@ export class CronService {
     }
   }
 
-  private runSendCountdownMessage() {
+  private async runSendCountdownMessage() {
     try {
       const { discord } = this.services;
 
@@ -274,7 +273,7 @@ export class CronService {
       logger.info('runSendCountdownMessage: Sending countdown message (manual or scheduled)', {
         debug: true,
       });
-      sendCountdownMessage(this.services);
+      await sendCountdownMessage(this.services);
     } catch (error) {
       logger.error(`runSendCountdownMessage: Error sending countdown message: ${error}`);
     }
@@ -292,8 +291,8 @@ export class CronService {
     // 毎日17時に実行する
     this.schedule(
       '0 17 * * *',
-      () => {
-        this.runNotifyPractice();
+      async () => {
+        await this.runNotifyPractice();
       },
       { timezone: 'Asia/Tokyo' }
     );
@@ -326,8 +325,8 @@ export class CronService {
     // 毎日8時に実行する
     this.schedule(
       '0 8 * * *',
-      () => {
-        this.runRemindBashotori();
+      async () => {
+        await this.runRemindBashotori();
       },
       { timezone: 'Asia/Tokyo' }
     );

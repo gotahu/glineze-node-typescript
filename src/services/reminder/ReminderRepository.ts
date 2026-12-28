@@ -4,6 +4,7 @@ import {
   PageObjectResponse,
   QueryDataSourceParameters,
 } from '@notionhq/client/build/src/api-endpoints';
+import { logger } from '../../utils/logger';
 
 export type ReminderStatus = 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
 export type ReminderDestinationType = 'channel' | 'thread';
@@ -39,6 +40,8 @@ const text = (value: string) => [{ type: 'text' as const, text: { content: value
 
 export class ReminderRepository {
   private dataSourceId?: string;
+  /** 毎分の検索で同じ警告を繰り返さないよう、記録済みの不正な行を覚えておく。 */
+  private readonly reportedInvalidPageIds = new Set<string>();
 
   constructor(
     private readonly client: Client,
@@ -85,8 +88,7 @@ export class ReminderRepository {
         { property: 'Status', select: { equals: 'pending' } },
       ],
     });
-    return pages
-      .map((page) => this.toReminder(page))
+    return this.toReminders(pages)
       .sort((left, right) => left.scheduledAt.getTime() - right.scheduledAt.getTime())
       .slice(0, limit);
   }
@@ -98,8 +100,7 @@ export class ReminderRepository {
         { property: 'Scheduled At', date: { on_or_before: now.toISOString() } },
       ],
     });
-    return pages
-      .map((page) => this.toReminder(page))
+    return this.toReminders(pages)
       .filter((reminder) => !reminder.nextRetryAt || reminder.nextRetryAt <= now)
       .slice(0, 50);
   }
@@ -111,7 +112,7 @@ export class ReminderRepository {
         { property: 'Locked At', date: { on_or_before: before.toISOString() } },
       ],
     });
-    return pages.map((page) => this.toReminder(page));
+    return this.toReminders(pages);
   }
 
   public async cancel(pageId: string, creatorId: string): Promise<boolean> {
@@ -139,7 +140,7 @@ export class ReminderRepository {
   }
 
   public async markSent(
-    reminder: Reminder,
+    reminder: Pick<Reminder, 'pageId' | 'attempts'>,
     messageId: string,
     now: Date,
     warning?: string
@@ -186,6 +187,23 @@ export class ReminderRepository {
     properties: NonNullable<CreatePageParameters['properties']>
   ): Promise<void> {
     await this.client.pages.update({ page_id: pageId, properties });
+  }
+
+  /** 読み取れない行だけを除く。1件の不備で、ほかの人の通知まで止めないため。 */
+  private toReminders(pages: PageObjectResponse[]): Reminder[] {
+    return pages.flatMap((page) => {
+      try {
+        const reminder = this.toReminder(page);
+        this.reportedInvalidPageIds.delete(page.id);
+        return [reminder];
+      } catch (error) {
+        if (!this.reportedInvalidPageIds.has(page.id)) {
+          this.reportedInvalidPageIds.add(page.id);
+          logger.error(`リマインダー ${page.id} を読み取れないため、対象から除外します`, { error });
+        }
+        return [];
+      }
+    });
   }
 
   private toReminder(page: PageObjectResponse): Reminder {

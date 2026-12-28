@@ -47,76 +47,90 @@ export async function notifyPractice(
   }
 }
 
-async function fetchRemindablePractices(notion: NotionService): Promise<Practice[]> {
-  try {
-    const facilityDatabaseId = config.getConfig('facility_databaseid');
-    const facilities = await queryAllDatabasePages(notion.client, facilityDatabaseId, {
-      property: 'リマインド',
-      rich_text: { is_not_empty: true },
-    });
+export type PracticeReminderResult = {
+  /** リマインド対象の練習の件数 */
+  practiceCount: number;
+  sentCount: number;
+  failedCount: number;
+  /** リマインド日数を読み取れず、確認できなかった施設の件数 */
+  invalidFacilityCount: number;
+};
 
-    if (facilities.length === 0) {
-      logger.info('リマインド日数が設定されている施設は見つかりませんでした', { debug: true });
-      return [];
-    }
+async function fetchRemindablePractices(
+  notion: NotionService
+): Promise<{ practices: Practice[]; invalidFacilityCount: number }> {
+  const facilityDatabaseId = config.getConfig('facility_databaseid');
+  const facilities = await queryAllDatabasePages(notion.client, facilityDatabaseId, {
+    property: 'リマインド',
+    rich_text: { is_not_empty: true },
+  });
 
-    const remindablePractices = [];
-    for (const facility of facilities) {
-      const facilityName = getStringPropertyValue(facility, 'タイトル');
-      const remindStr = getStringPropertyValue(facility, 'リマインド');
-      const daysFromToday = remindStr ? Number.parseInt(remindStr) : NaN;
-
-      if (daysFromToday === undefined || Number.isNaN(daysFromToday)) {
-        logger.error(`リマインド日数が取得できませんでした: ${facilityName}`);
-        continue;
-      }
-
-      const practices = await notion.practiceService.retrievePracticesForRelativeDay(daysFromToday);
-
-      // practices の place が facilityName と一致するものがあるかどうか
-      const targetPractices = practices.filter((p) => p.place === facilityName);
-
-      if (targetPractices.length > 0) {
-        // リマインド対象の練習を追加
-        remindablePractices.push(...targetPractices);
-      }
-    }
-
-    return remindablePractices;
-  } catch (err) {
-    logger.error('Error in fetchRemindablePractices: ' + err);
-    return [];
+  if (facilities.length === 0) {
+    logger.info('リマインド日数が設定されている施設は見つかりませんでした', { debug: true });
   }
+
+  // 同じ日数の施設が複数あっても、練習DBの検索は日数ごとに1回で済ませる。
+  const practicesByDay = new Map<number, Practice[]>();
+  const remindablePractices = new Map<string, Practice>();
+  let invalidFacilityCount = 0;
+
+  for (const facility of facilities) {
+    const facilityName = getStringPropertyValue(facility, 'タイトル');
+    const daysFromToday = Number.parseInt(getStringPropertyValue(facility, 'リマインド') ?? '', 10);
+
+    if (!facilityName || Number.isNaN(daysFromToday)) {
+      logger.error(`施設名またはリマインド日数が取得できませんでした: ${facilityName}`);
+      invalidFacilityCount++;
+      continue;
+    }
+
+    let practices = practicesByDay.get(daysFromToday);
+    if (!practices) {
+      practices = await notion.practiceService.retrievePracticesForRelativeDay(daysFromToday);
+      practicesByDay.set(daysFromToday, practices);
+    }
+
+    for (const practice of practices) {
+      if (practice.place === facilityName) remindablePractices.set(practice.url, practice);
+    }
+  }
+
+  return { practices: [...remindablePractices.values()], invalidFacilityCount };
 }
 
-export async function remindPracticesToChannel(service: Services, channelId: string) {
-  try {
-    const { notion, discord } = service;
-    const remindablePractices = await fetchRemindablePractices(notion);
+/**
+ * 場所取りのリマインドを、対象の練習ごとに1通ずつ送信する。
+ * 対象の取得に失敗した場合は、何も送信せずに例外を投げる。
+ * 一部の送信に失敗した場合は、残りの送信を続けて件数を返す。
+ */
+export async function remindPracticesToChannel(
+  service: Services,
+  channelId: string
+): Promise<PracticeReminderResult> {
+  const { notion, discord } = service;
+  const { practices, invalidFacilityCount } = await fetchRemindablePractices(notion);
+  let sentCount = 0;
 
-    if (remindablePractices.length === 0) {
-      logger.info('リマインド対象の練習はありません', { debug: true });
-      return;
-    }
+  logger.info(`リマインド対象の練習は ${practices.length} 件です`, { debug: true });
 
-    logger.info(`リマインド対象の練習は ${remindablePractices.length} 件です`, { debug: true });
+  for (const practice of practices) {
+    const { place, title, url } = practice;
+    const date = format(practice.date, 'yyyy/MM/dd');
+    const message =
+      `## 場所取りリマインド\nリマインド対象の「${place}」で ${date} に練習があります。\n` +
+      `- [${title}](${url})`;
 
-    for (const practice of remindablePractices) {
-      const place = practice.place;
-      const date = format(practice.date, 'yyyy/MM/dd');
-
-      const message =
-        `## 場所取りリマインド\nリマインド対象の「${place}」で ${date} に練習があります。\n` +
-        `${remindablePractices.map((p) => `- [${p.title}](${p.url})`).join('\n')}`;
-
-      logger.info(`${place}で${date}に行われる練習のリマインドを送信します`, { debug: true });
-
-      // 送信する
+    try {
       await discord.sendStringsToChannel([message], channelId);
+      sentCount++;
+    } catch (error) {
+      logger.error(`${place}で${date}に行われる練習のリマインドを送信できませんでした`, { error });
     }
-
-    logger.info('場所取りリマインドが正常に完了しました', { debug: true });
-  } catch (err) {
-    logger.error('Error in remindPracticeToBashotori: ' + err);
   }
+
+  const failedCount = practices.length - sentCount;
+  logger.info(`場所取りリマインドを終了しました: 送信 ${sentCount} 件、失敗 ${failedCount} 件`, {
+    debug: true,
+  });
+  return { practiceCount: practices.length, sentCount, failedCount, invalidFacilityCount };
 }

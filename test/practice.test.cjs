@@ -161,49 +161,139 @@ test('does not send a failure-looking message when practice announcement text is
   assert.deepEqual(result, { practiceCount: 1, sentCount: 0 });
 });
 
-test('characterizes the current reminder behavior for multiple practices', async (t) => {
+const practiceA = {
+  title: '練習A',
+  url: 'https://example.com/a',
+  place: 'ホールA',
+  date: new Date('2026-08-10T00:00:00+09:00'),
+};
+const practiceB = {
+  title: '練習B',
+  url: 'https://example.com/b',
+  place: 'ホールB',
+  date: new Date('2026-08-10T00:00:00+09:00'),
+};
+
+function createReminderSubject(t, { facilities, practices, send = async () => {} }) {
   config.notionConfigs.set('facility_databaseid', 'facility-db');
-  const facilities = [
-    { values: { タイトル: 'ホールA', リマインド: '7' } },
-    { values: { タイトル: 'ホールB', リマインド: '14' } },
-  ];
   patchNotionUtilities(t, {
     query: async (_client, databaseId) => {
       assert.equal(databaseId, 'facility-db');
-      return facilities;
+      return facilities.map(([name, days]) => ({ values: { タイトル: name, リマインド: days } }));
     },
     getString: (target, key) => target.values[key],
     getRelation: async () => [],
   });
-  const practiceA = {
-    title: '練習A',
-    url: 'https://example.com/a',
-    place: 'ホールA',
-    date: new Date('2026-08-10T00:00:00+09:00'),
-  };
-  const practiceB = {
-    title: '練習B',
-    url: 'https://example.com/b',
-    place: 'ホールB',
-    date: new Date('2026-08-17T00:00:00+09:00'),
-  };
   const sends = [];
+  const requestedDays = [];
   const services = {
     notion: {
       client: {},
       practiceService: {
-        retrievePracticesForRelativeDay: async (days) => (days === 7 ? [practiceA] : [practiceB]),
+        retrievePracticesForRelativeDay: async (days) => {
+          requestedDays.push(days);
+          return practices(days);
+        },
       },
     },
     discord: {
-      sendStringsToChannel: async (messages, channelId) => sends.push({ messages, channelId }),
+      sendStringsToChannel: async (messages, channelId) => {
+        await send(messages[0]);
+        sends.push({ messages, channelId });
+      },
     },
   };
+  return { services, sends, requestedDays };
+}
 
-  await remindPracticesToChannel(services, 'reminder-channel');
+test('sends one place reminder per practice with only its own link', async (t) => {
+  const { services, sends, requestedDays } = createReminderSubject(t, {
+    facilities: [
+      ['ホールA', '7'],
+      ['ホールB', '14'],
+    ],
+    practices: (days) => (days === 7 ? [practiceA] : [practiceB]),
+  });
 
-  assert.equal(sends.length, 2);
+  const result = await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.deepEqual(result, {
+    practiceCount: 2,
+    sentCount: 2,
+    failedCount: 0,
+    invalidFacilityCount: 0,
+  });
+  assert.deepEqual(requestedDays, [7, 14]);
   assert.ok(sends.every(({ channelId }) => channelId === 'reminder-channel'));
-  assert.ok(sends.every(({ messages }) => messages[0].includes('[練習A](https://example.com/a)')));
-  assert.ok(sends.every(({ messages }) => messages[0].includes('[練習B](https://example.com/b)')));
+  assert.deepEqual(
+    sends.map(({ messages }) => messages.join().match(/\[.*\)/g)),
+    [['[練習A](https://example.com/a)'], ['[練習B](https://example.com/b)']]
+  );
+});
+
+test('queries practices once per reminder day and ignores duplicated facilities', async (t) => {
+  const { services, sends, requestedDays } = createReminderSubject(t, {
+    facilities: [
+      ['ホールA', '7'],
+      ['ホールB', '7'],
+      ['ホールA', '7'],
+      ['ホールC', 'なし'],
+    ],
+    practices: () => [practiceA, practiceB, { ...practiceA, url: 'other', place: '別の会場' }],
+  });
+
+  const result = await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.deepEqual(requestedDays, [7]);
+  assert.equal(sends.length, 2);
+  assert.equal(result.invalidFacilityCount, 1);
+});
+
+test('reports zero reminders without sending anything', async (t) => {
+  const { services, sends } = createReminderSubject(t, {
+    facilities: [['ホールA', '7']],
+    practices: () => [],
+  });
+
+  const result = await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.equal(result.practiceCount, 0);
+  assert.equal(result.sentCount, 0);
+  assert.deepEqual(sends, []);
+});
+
+test('continues after a failed place reminder and counts the failure', async (t) => {
+  const { services, sends } = createReminderSubject(t, {
+    facilities: [
+      ['ホールA', '7'],
+      ['ホールB', '7'],
+    ],
+    practices: () => [practiceA, practiceB],
+    send: async (message) => {
+      if (message.includes('練習A')) throw new Error('Missing Access');
+    },
+  });
+
+  const result = await remindPracticesToChannel(services, 'reminder-channel');
+
+  assert.equal(result.sentCount, 1);
+  assert.equal(result.failedCount, 1);
+  assert.match(sends[0].messages[0], /練習B/);
+});
+
+test('propagates a lookup failure before sending any place reminder', async (t) => {
+  const failure = new Error('Notion unavailable');
+  const { services, sends } = createReminderSubject(t, {
+    facilities: [
+      ['ホールA', '7'],
+      ['ホールB', '14'],
+    ],
+    practices: (days) => {
+      if (days === 14) throw failure;
+      return [practiceA];
+    },
+  });
+
+  await assert.rejects(remindPracticesToChannel(services, 'reminder-channel'), failure);
+  assert.deepEqual(sends, []);
 });
