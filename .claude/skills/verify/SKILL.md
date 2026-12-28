@@ -12,7 +12,7 @@ description: Glinezeの変更が動くことを、テスト・型・Lintと、Di
 - このリポジトリの`.env`には本番のDiscordとNotionの認証情報が入っている。`npm run dev`と`npm start`は本番のボットでログインし、本番の設定データベースを読み書きする。利用者の明示の指示がない限り起動しない。
 - 動作の確認には、ダミーの環境変数で起動する`npm run preview`を使う。設定はメモリ上だけで保持し、外部には通信しない。
 - `npm test`も`.env`を読む（dotenvは既存の環境変数を上書きしない）。テストが設定していない値は`.env`の値になるため、テストの結果が手元の`.env`に左右されていないか、失敗時は確かめる。
-- Nodeのバージョンは、CIが`node:24.19.0`、Dockerfileが`node:26.15.0`で異なる。どちらかでしか起きない問題を疑うときはこの差を考える。
+- Nodeのバージョンは、CI（`.github/workflows/ci.yml`）とDockerfileでそろえる。片方だけを更新しない。
 
 ## 手順
 
@@ -55,14 +55,16 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 
 | 機能 | 主なファイル | テスト | プレビューでの確認 |
 |---|---|---|---|
-| 設定（Notionの設定DB） | `src/config/*` | `config`、`configDefinitions`、`reload` | 管理画面で値の表示と保存 |
+| 設定（Notionの設定DB） | `src/config/*` | `config`、`configDefinitions`、`reload`、`queryUtils` | 管理画面で値の表示と保存 |
 | 管理画面 | `src/services/admin/*` | `admin*`、`browser/admin` | `/admin/settings`、`verify:assets` |
 | ステータスページ・Web API | `src/services/webapi/statusPage.ts`、`webServerService.ts` | `statusPage`、`webServerLifecycle` | `/`、`/api/status`、`/health` |
 | ログイン回数の制限・接続元の判定 | `src/services/webapi/clientAddress.ts` | `loginRateLimit` | 不可（前段のプロキシがない） |
-| Notion Automationのwebhook | `src/services/webapi/notion*` | `notionWebhookSecurity` | 不可（プレビューでは無効） |
+| Notion Automationのwebhook | `src/services/webapi/notion*` | `notionWebhookSecurity`、`notionAutomationService`、`notionAutomationHttp` | 不可（プレビューでは無効） |
 | Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`breakoutRoom*`、`deleteChannelCommand`、`reload` | 不可 |
 | Discordの補助機能 | `src/services/discord/functions/*`、`threadMember.ts`、`allMembersRole.ts`、`messageHandler.ts`、`discordInteraction.ts`、`sesameDiscordService.ts` | `relayFunction`、`countdownFunctions`、`threadMember`、`allMembersRole`、`discordInteraction`、`sesameDiscordService` | 不可 |
 | 練習連絡 | `src/services/notion/practice*` | `practice`、`practiceTemplate` | 管理画面のテンプレート表示のみ |
+| 集金の照会 | `src/services/notion/shukinService.ts` | `shukinService` | 不可 |
+| Sesame | `src/services/sesame/sesameService.ts`、`sesameDiscordService.ts` | `sesameService`、`sesameDiscordService` | 不可 |
 | リマインダー | `src/services/reminder/*`、`reminderInteractions.ts` | `reminderService`、`reminderInteractions` | 不可 |
 | 定期処理 | `src/services/cron/CronService.ts` | `cronService` | 不可 |
 | 環境変数・起動 | `src/env.ts`、`src/app.ts` | `env`、`appBootstrap`、`disabledIntegrations` | プレビューの起動ログ |
@@ -74,9 +76,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 
 次のモジュールは、テストから直接読み込まれていない。変更したときは、テストを追加するか、未確認として報告する。
 
-- Discordのコマンド: `CountdownCommand`、`PracticeCommand`、`ShukinCommand`、`UpdateBotProfileCommand`
-- Notion: `memberService`、`shukinService`、`automation/FormAutomation`、`automation/ShukinAutomation`
-- `sesame/sesameService`、`webapi/notionAutomationService`
+- Discordのコマンド: `PracticeCommand`、`ShukinCommand`、`UpdateBotProfileCommand`
 
 ## 依存パッケージを更新したとき
 
