@@ -2,7 +2,7 @@ import { config } from '../../config';
 import { NotionAutomationWebhookEvent, Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { env, parseCommaSeparatedIds } from '../../env';
-import { normalizeUUID } from '../../utils/notionUtils';
+import { getDatabaseParent, normalizeUUID } from '../../utils/notionUtils';
 import { handleDuplicateFormEntryRemoval } from '../notion/automation/FormAutomation';
 import { processShukinStatusChange } from '../notion/automation/ShukinAutomation';
 import { NotionWebhookSecurity } from './notionWebhookSecurity';
@@ -37,26 +37,26 @@ export class NotionAutomationService {
     logger.info('Notion Automation: Webhook event received');
 
     const page = await this.services.notion.client.pages.retrieve({ page_id: event.data.id });
-    if (!('parent' in page) || page.parent.type !== 'database_id') {
+    const parent = 'parent' in page ? getDatabaseParent(page) : undefined;
+    if (!('parent' in page) || !parent) {
       throw new UnsupportedNotionWebhookResourceError(
         'Notion automation event did not resolve to a database page'
       );
     }
-    if (!this.webhookSecurity.isAllowedDatabase(page.parent.database_id)) {
+    if (!this.webhookSecurity.isAllowedDatabase(parent.databaseId)) {
       throw new UnsupportedNotionWebhookResourceError(
         'Notion automation event resolved outside the configured database allowlist'
       );
     }
 
-    const authoritativeDatabaseId = page.parent.database_id;
     const authoritativeEvent: NotionAutomationWebhookEvent = { ...event, data: page };
 
     logger.info('Notion Automation: Database event received');
 
-    const handler = createAutomationHandlers().get(normalizeUUID(authoritativeDatabaseId));
+    const handler = createAutomationHandlers().get(normalizeUUID(parent.databaseId));
     if (!handler) {
       logger.info(
-        `Notion Automation: データベース ${authoritativeDatabaseId} に対応する処理がないため、何もしません`
+        `Notion Automation: データベース ${parent.databaseId} に対応する処理がないため、何もしません`
       );
       return;
     }

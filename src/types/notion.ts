@@ -58,6 +58,8 @@ export function isNotionAutomationWebhookEvent(obj: unknown): obj is NotionAutom
     typeof sourceRecord.event_id === 'string' &&
     typeof sourceRecord.attempt === 'number' &&
     typeof candidate.data === 'object' &&
-    candidate.data !== null
+    candidate.data !== null &&
+    typeof (candidate.data as Record<string, unknown>).id === 'string' &&
+    (candidate.data as Record<string, unknown>).id !== ''
   );
 }
