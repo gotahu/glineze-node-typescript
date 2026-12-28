@@ -217,6 +217,12 @@ test('never trashes answers that are newer, ambiguous or from another member', a
       }),
     ],
     'no relation': [createAnswer('unlinked', { ...old, properties: { 名前: title('団員A') } })],
+    'shared with another member': [
+      createAnswer('shared', {
+        ...old,
+        properties: { 名前: title('団員A'), 団員: relation('member', 'other-member') },
+      }),
+    ],
     'several older answers': [createAnswer('old-1', old), createAnswer('old-2', old)],
   };
   for (const [name, stored] of Object.entries(cases)) {
@@ -224,6 +230,21 @@ test('never trashes answers that are newer, ambiguous or from another member', a
     const { handle, trashed } = createSubject({ page, stored: [page, ...stored] });
     await handle();
     assert.deepEqual(trashed(), [], name);
+  }
+});
+
+test('does not treat an answer without exactly one member as a duplicate', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const older = createAnswer('old', { created_time: '2026-12-01T10:00:00.000Z' });
+  for (const ids of [[], ['member', 'other-member']]) {
+    errors.mock.resetCalls();
+    const page = createAnswer('new', {
+      properties: { 名前: title('団員A'), 団員: relation(...ids) },
+    });
+    const { handle, calls } = createSubject({ page, stored: [page, older] });
+    await handle();
+    assert.deepEqual(calls, []);
+    assert.match(errors.mock.calls[0].arguments[0], /1人に決まらない/);
   }
 });
 

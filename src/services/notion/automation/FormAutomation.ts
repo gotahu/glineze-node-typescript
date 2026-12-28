@@ -28,8 +28,13 @@ export async function handleDuplicateFormEntryRemoval(
     return;
   }
 
+  if (!getSoleMemberId(page)) {
+    logger.error(
+      `ページ ${page.id} の「${MEMBER_PROPERTY}」が1人に決まらないため、重複した回答を確認しません`
+    );
+    return;
+  }
   const [member] = await getRelationPropertyValue(notion.client, page, MEMBER_PROPERTY);
-  if (!member) throw new Error('団員が見つかりません');
 
   const name = getStringPropertyValue(member, '名前')?.trim();
   if (!name) {
@@ -64,13 +69,20 @@ export async function handleDuplicateFormEntryRemoval(
   logger.info(`重複した古い回答 ${duplicate.id} をゴミ箱へ移しました（新しい回答: ${page.id}）`);
 }
 
-/** 氏名は同姓同名を区別できないため、団員のリレーションでも確かめる。 */
+/**
+ * 氏名は同姓同名を区別できないため、団員のリレーションでも確かめる。
+ * 複数人の回答は、一部の団員だけが一致しても同じ回答とはみなさない。
+ */
 function isAnsweredBy(page: PageObjectResponse, memberId: string): boolean {
+  const soleMemberId = getSoleMemberId(page);
+  return soleMemberId !== undefined && areUUIDsEqual(soleMemberId, memberId);
+}
+
+/** 紐付いた団員が1人だけのときに、その ID を返す。 */
+function getSoleMemberId(page: PageObjectResponse): string | undefined {
   const property = page.properties[MEMBER_PROPERTY];
-  return (
-    property?.type === 'relation' &&
-    property.relation.some((relation) => areUUIDsEqual(relation.id, memberId))
-  );
+  if (property?.type !== 'relation' || property.relation.length !== 1) return undefined;
+  return property.relation[0].id;
 }
 
 /** Notion の作成日時は分単位。同じ分に作られたページは前後を判断できないため、対象にしない。 */
