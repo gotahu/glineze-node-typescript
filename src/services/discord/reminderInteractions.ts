@@ -15,13 +15,16 @@ import {
   TextInputStyle,
 } from 'discord.js';
 import { Services } from '../../types/types';
+import { logger } from '../../utils/logger';
 import { parseJstDateTime, tomorrowAtNine } from '../reminder/ReminderService';
-import { CreateReminderInput } from '../reminder/ReminderRepository';
+import { CreateReminderInput, Reminder } from '../reminder/ReminderRepository';
 
 type Preset = '10m' | '1h' | 'tomorrow9' | 'custom';
 type ReminderDraft = CreateReminderInput & { id: string; expiresAt: number };
 
 const drafts = new Map<string, ReminderDraft>();
+/** 登録を始めた下書き。確認ボタンの連打を見分けるために、有効期限まで覚えておく。 */
+const submittedDrafts = new Map<string, number>();
 const DRAFT_TTL_MS = 15 * 60_000;
 
 function service(services: Services) {
@@ -33,6 +36,7 @@ function service(services: Services) {
 function pruneDrafts() {
   const now = Date.now();
   for (const [id, draft] of drafts) if (draft.expiresAt <= now) drafts.delete(id);
+  for (const [id, expiresAt] of submittedDrafts) if (expiresAt <= now) submittedDrafts.delete(id);
 }
 
 function dashboardComponents() {
@@ -141,6 +145,11 @@ export async function handleReminderButton(
 
   if (interaction.customId.startsWith('remind:confirm:')) {
     const draftId = interaction.customId.slice('remind:confirm:'.length);
+    if (submittedDrafts.has(draftId)) {
+      // 2回目以降の押下。1回目の結果表示を上書きしないよう、応答だけを返す。
+      await interaction.deferUpdate();
+      return true;
+    }
     const draft = drafts.get(draftId);
     if (!draft || draft.creatorId !== interaction.user.id || draft.expiresAt <= Date.now()) {
       await interaction.update({
@@ -149,9 +158,26 @@ export async function handleReminderButton(
       });
       return true;
     }
-    await interaction.deferUpdate();
-    const reminder = await service(services).create(draft);
+    // 連打による二重登録を防ぐため、最初の await より前に下書きを取り除く。
     drafts.delete(draftId);
+    submittedDrafts.set(draftId, draft.expiresAt);
+    let reminder: Reminder;
+    try {
+      await interaction.deferUpdate();
+      reminder = await service(services).create(draft);
+    } catch (error) {
+      drafts.set(draftId, draft);
+      submittedDrafts.delete(draftId);
+      logger.error('リマインダーの登録に失敗しました', { error });
+      const { content, components } = confirmPayload(draft);
+      await interaction.editReply({
+        content:
+          '⚠️ **登録に失敗しました。** 「予定一覧」に同じ予定がないことを確かめてから、もう一度「登録する」を押してください。' +
+          `\n\n${content}`,
+        components: [...components, ...dashboardComponents()],
+      });
+      return true;
+    }
     await interaction.editReply({
       content: [
         '✅ **リマインダーを登録しました。**',
