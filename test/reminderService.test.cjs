@@ -8,6 +8,7 @@ const {
   tomorrowAtNine,
 } = require('../dist/services/reminder/ReminderService.js');
 const { ReminderRepository } = require('../dist/services/reminder/ReminderRepository.js');
+const { BoundedSet } = require('../dist/utils/boundedSet.js');
 const { logger } = require('../dist/utils/logger.js');
 
 test('parses strict reminder date-times in Asia/Tokyo', () => {
@@ -115,6 +116,7 @@ test('retries a failed delivery without losing the reminder', async () => {
 });
 
 const NOW = new Date('2026-08-10T01:00:10.000Z');
+const SCHEDULED_AT = '2026-08-10T01:00:00.000Z';
 const minutesLater = (minutes) => new Date(NOW.getTime() + minutes * 60_000);
 
 function createReminder(pageId, overrides = {}) {
@@ -228,14 +230,18 @@ test('continues with other reminders when one cannot be locked or updated', asyn
   assert.equal(errors.mock.callCount(), 3, 'the same failure is not logged every minute');
 });
 
-function createPage(id, { message = id, destination = 'channel-id' } = {}) {
+function createPage(
+  id,
+  { message = id, destination = 'channel-id', scheduledAt = SCHEDULED_AT, retryAt } = {}
+) {
   const text = (value) => ({ type: 'rich_text', rich_text: value ? [{ plain_text: value }] : [] });
   return {
     id,
     properties: {
       Name: { type: 'title', title: [{ plain_text: id }] },
       Message: text(message),
-      'Scheduled At': { type: 'date', date: { start: '2026-08-10T01:00:00.000Z' } },
+      'Scheduled At': { type: 'date', date: { start: scheduledAt } },
+      'Next Retry At': { type: 'date', date: retryAt ? { start: retryAt } : null },
       'Guild ID': text('guild-id'),
       'Destination ID': text(destination),
       'Creator ID': text('creator-id'),
@@ -264,6 +270,102 @@ test('skips unreadable Notion rows and reports each of them once', async (t) => 
 
   results = [createPage('broken'), createPage('valid')];
   assert.deepEqual(ids(await repository.findDue(NOW)), ['broken', 'valid']);
+});
+
+/** 絞り込み済みのページを、予定日時の順に pageSize 件ずつ返す Notion の代わり。 */
+function createPagedRepository(pages) {
+  const requests = [];
+  const repository = new ReminderRepository(
+    {
+      databases: { retrieve: async () => ({ data_sources: [{ id: 'source-id' }] }) },
+      dataSources: {
+        query: async (request) => {
+          requests.push(request);
+          const start = Number(request.start_cursor ?? 0);
+          const end = start + request.page_size;
+          return {
+            results: pages.slice(start, end),
+            has_more: end < pages.length,
+            next_cursor: end < pages.length ? String(end) : null,
+          };
+        },
+      },
+    },
+    'database-id'
+  );
+  return { repository, requests };
+}
+
+test('finds deliverable reminders behind more than 100 waiting for a retry', async () => {
+  const retryAt = minutesLater(5).toISOString();
+  const waiting = Array.from({ length: 100 }, (_, index) =>
+    createPage(`waiting-${index}`, { retryAt })
+  );
+  const { repository, requests } = createPagedRepository([...waiting, createPage('due-101')]);
+
+  const due = await repository.findDue(NOW);
+
+  assert.deepEqual(
+    due.map(({ pageId }) => pageId),
+    ['due-101']
+  );
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0].sorts, [{ property: 'Scheduled At', direction: 'ascending' }]);
+});
+
+test('takes the 50 earliest due reminders without reading further pages', async () => {
+  const pages = Array.from({ length: 250 }, (_, index) => createPage(`due-${index}`));
+  const { repository, requests } = createPagedRepository(pages);
+
+  const due = await repository.findDue(NOW);
+
+  assert.equal(due.length, 50);
+  assert.equal(due.at(-1).pageId, 'due-49');
+  assert.equal(requests.length, 1);
+});
+
+test('restores every stale reminder and lists all 20 pending reminders', async () => {
+  const { repository } = createPagedRepository(
+    Array.from({ length: 101 }, (_, index) => createPage(`page-${index}`))
+  );
+
+  assert.equal((await repository.findStaleProcessing(NOW)).length, 101);
+  assert.equal((await repository.listPendingByCreator('creator-id')).length, 20);
+});
+
+test('forgets the oldest reported problems instead of growing without limit', () => {
+  const reported = new BoundedSet(2);
+  assert.deepEqual(
+    ['a', 'a', 'b', 'c', 'c', 'a'].map((value) => reported.add(value)),
+    [true, false, true, true, false, true]
+  );
+  assert.equal(reported.size, 2);
+});
+
+test('remembers a delivery for an hour after it was finally recorded', async (t) => {
+  const reminder = createReminder('delayed');
+  const overwritten = [];
+  let notionDown = true;
+  const { service, discord, sends } = createDispatchSubject(t, {
+    findDue: async () => [reminder],
+    markSent: async () => {
+      if (notionDown) throw new Error('Notion unavailable');
+    },
+    markDeliveryFailure: async ({ pageId }) => overwritten.push(pageId),
+  });
+
+  await service.dispatchDue(discord, NOW);
+  notionDown = false;
+  await service.dispatchDue(discord, minutesLater(120));
+  // 記録の直後は、Notion の検索にまだ古い状態で現れることがある。
+  await service.dispatchDue(discord, minutesLater(121));
+  await service.dispatchDue(discord, minutesLater(180));
+  assert.deepEqual(overwritten, []);
+  assert.deepEqual(sends, ['delayed']);
+
+  service.repository.findDue = async () => [];
+  await service.dispatchDue(discord, minutesLater(181));
+  assert.equal(service.deliveries.size, 0);
 });
 
 test('keeps no message body and limits how many records are retried per tick', async (t) => {
@@ -318,7 +420,7 @@ test('gives up recording permanent errors at once and others after a day without
     assert.equal(attempts, 1 + attemptsAfterFirst);
 
     await service.dispatchDue(discord, minutesLater(24 * 60));
-    await service.dispatchDue(discord, minutesLater(25 * 60));
+    await service.dispatchDue(discord, minutesLater(25 * 60 + 1));
     assert.equal(attempts, 1 + attemptsAfterFirst * 2);
     assert.equal(service.deliveries.size, 0);
     assert.deepEqual(sends, [reminder.pageId]);

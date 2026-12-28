@@ -17,7 +17,11 @@ import {
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { parseJstDateTime, tomorrowAtNine } from '../reminder/ReminderService';
-import { CreateReminderInput, Reminder } from '../reminder/ReminderRepository';
+import {
+  CreateReminderInput,
+  MAX_PENDING_PER_CREATOR,
+  Reminder,
+} from '../reminder/ReminderRepository';
 
 type Preset = '10m' | '1h' | 'tomorrow9' | 'custom';
 type ReminderDraft = CreateReminderInput & { id: string; expiresAt: number };
@@ -113,9 +117,11 @@ export async function handleReminderButton(
       });
       return true;
     }
+    // Discord の上限（2,000文字）に全件が収まるよう、件数に応じて本文を短くする。
+    const previewLength = Math.min(80, Math.floor(1_900 / reminders.length) - 25);
     const lines = reminders.map(
       (reminder, index) =>
-        `${index + 1}. <t:${Math.floor(reminder.scheduledAt.getTime() / 1000)}:F> — ${escapePreview(reminder.message, 80)}`
+        `${index + 1}. <t:${Math.floor(reminder.scheduledAt.getTime() / 1000)}:F> — ${escapePreview(reminder.message, previewLength)}`
     );
     const select = new StringSelectMenuBuilder()
       .setCustomId('remind:select-cancel')
@@ -254,7 +260,7 @@ export async function handleReminderModal(
   }
   if (!(await service(services).canCreate(interaction.user.id))) {
     await interaction.editReply(
-      '登録できる未来のリマインダーは1人20件までです。不要な予定を削除してください。'
+      `登録できる未来のリマインダーは1人${MAX_PENDING_PER_CREATOR}件までです。不要な予定を削除してください。`
     );
     return true;
   }

@@ -4,7 +4,15 @@ import {
   PageObjectResponse,
   QueryDataSourceParameters,
 } from '@notionhq/client/build/src/api-endpoints';
+import { BoundedSet } from '../../utils/boundedSet';
 import { logger } from '../../utils/logger';
+import { iterateDatabasePages, resolveDataSourceId } from '../../utils/notionUtils';
+
+/** 1人が同時に登録できる予定の件数。一覧にもすべて表示する。 */
+export const MAX_PENDING_PER_CREATOR = 20;
+/** 1回の配信処理で扱う件数。 */
+const MAX_DUE_PER_DISPATCH = 50;
+const MAX_REPORTED_PAGES = 1_000;
 
 export type ReminderStatus = 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
 export type ReminderDestinationType = 'channel' | 'thread';
@@ -39,24 +47,13 @@ export interface CreateReminderInput {
 const text = (value: string) => [{ type: 'text' as const, text: { content: value } }];
 
 export class ReminderRepository {
-  private dataSourceId?: string;
   /** 毎分の検索で同じ警告を繰り返さないよう、記録済みの不正な行を覚えておく。 */
-  private readonly reportedInvalidPageIds = new Set<string>();
+  private readonly reportedInvalidPageIds = new BoundedSet<string>(MAX_REPORTED_PAGES);
 
   constructor(
     private readonly client: Client,
     private readonly databaseId: string
   ) {}
-
-  private async getDataSourceId(): Promise<string> {
-    if (this.dataSourceId) return this.dataSourceId;
-    const database = await this.client.databases.retrieve({ database_id: this.databaseId });
-    if (!('data_sources' in database) || database.data_sources.length === 0) {
-      throw new Error('リマインダーDBにデータソースがありません。');
-    }
-    this.dataSourceId = database.data_sources[0].id;
-    return this.dataSourceId;
-  }
 
   public async create(input: CreateReminderInput): Promise<Reminder> {
     const properties: NonNullable<CreatePageParameters['properties']> = {
@@ -74,45 +71,54 @@ export class ReminderRepository {
         : {}),
     };
     const page = await this.client.pages.create({
-      parent: { type: 'data_source_id', data_source_id: await this.getDataSourceId() },
+      parent: {
+        type: 'data_source_id',
+        data_source_id: await resolveDataSourceId(this.client, this.databaseId),
+      },
       properties,
     });
     if (!('properties' in page)) throw new Error('作成したリマインダーを取得できませんでした。');
     return this.toReminder(page);
   }
 
-  public async listPendingByCreator(creatorId: string, limit = 10): Promise<Reminder[]> {
-    const pages = await this.query({
-      and: [
-        { property: 'Creator ID', rich_text: { equals: creatorId } },
-        { property: 'Status', select: { equals: 'pending' } },
-      ],
-    });
-    return this.toReminders(pages)
-      .sort((left, right) => left.scheduledAt.getTime() - right.scheduledAt.getTime())
-      .slice(0, limit);
+  public async listPendingByCreator(
+    creatorId: string,
+    limit = MAX_PENDING_PER_CREATOR
+  ): Promise<Reminder[]> {
+    return this.query(
+      {
+        and: [
+          { property: 'Creator ID', rich_text: { equals: creatorId } },
+          { property: 'Status', select: { equals: 'pending' } },
+        ],
+      },
+      { limit }
+    );
   }
 
   public async findDue(now: Date): Promise<Reminder[]> {
-    const pages = await this.query({
-      and: [
-        { property: 'Status', select: { equals: 'pending' } },
-        { property: 'Scheduled At', date: { on_or_before: now.toISOString() } },
-      ],
-    });
-    return this.toReminders(pages)
-      .filter((reminder) => !reminder.nextRetryAt || reminder.nextRetryAt <= now)
-      .slice(0, 50);
+    // 再試行待ちの予定が並んでいても、その後ろにある配信できる予定まで探す。
+    return this.query(
+      {
+        and: [
+          { property: 'Status', select: { equals: 'pending' } },
+          { property: 'Scheduled At', date: { on_or_before: now.toISOString() } },
+        ],
+      },
+      {
+        limit: MAX_DUE_PER_DISPATCH,
+        accept: ({ nextRetryAt }) => !nextRetryAt || nextRetryAt <= now,
+      }
+    );
   }
 
   public async findStaleProcessing(before: Date): Promise<Reminder[]> {
-    const pages = await this.query({
+    return this.query({
       and: [
         { property: 'Status', select: { equals: 'processing' } },
         { property: 'Locked At', date: { on_or_before: before.toISOString() } },
       ],
     });
-    return this.toReminders(pages);
   }
 
   public async cancel(pageId: string, creatorId: string): Promise<boolean> {
@@ -170,16 +176,25 @@ export class ReminderRepository {
     });
   }
 
-  private async query(filter: QueryDataSourceParameters['filter']): Promise<PageObjectResponse[]> {
-    const response = await this.client.dataSources.query({
-      data_source_id: await this.getDataSourceId(),
+  /** 予定日時の早い順に返す。limit 件が集まるか最終ページに達するまで、カーソルをたどる。 */
+  private async query(
+    filter: QueryDataSourceParameters['filter'],
+    {
+      limit = Infinity,
+      accept = () => true,
+    }: { limit?: number; accept?: (reminder: Reminder) => boolean } = {}
+  ): Promise<Reminder[]> {
+    const reminders: Reminder[] = [];
+    const batches = iterateDatabasePages(this.client, this.databaseId, {
       filter,
+      sorts: [{ property: 'Scheduled At', direction: 'ascending' }],
       page_size: 100,
-      result_type: 'page',
     });
-    return response.results.filter(
-      (result): result is PageObjectResponse => 'properties' in result
-    );
+    for await (const pages of batches) {
+      reminders.push(...this.toReminders(pages).filter(accept));
+      if (reminders.length >= limit) break;
+    }
+    return reminders.slice(0, limit);
   }
 
   private async update(
@@ -197,8 +212,7 @@ export class ReminderRepository {
         this.reportedInvalidPageIds.delete(page.id);
         return [reminder];
       } catch (error) {
-        if (!this.reportedInvalidPageIds.has(page.id)) {
-          this.reportedInvalidPageIds.add(page.id);
+        if (this.reportedInvalidPageIds.add(page.id)) {
           logger.error(`リマインダー ${page.id} を読み取れないため、対象から除外します`, { error });
         }
         return [];
