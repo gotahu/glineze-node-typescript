@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
+const { handleVersionCommand } = require('../dist/services/discord/commands/VersionCommand.js');
+const { getBuildInfo } = require('../dist/utils/buildInfo.js');
 const practiceFunctions = require('../dist/services/notion/practiceFunctions.js');
 const { config } = require('../dist/config.js');
 const {
@@ -290,4 +292,10 @@ test('reports the actual outcome of a manual place reminder', async (t) => {
     assert.match(replies[0], expected);
     if (!outcome.sentCount) assert.doesNotMatch(replies[0], /件送信しました/);
   }
+});
+
+test('reports the same version as the health endpoint', async () => {
+  const replies = [];
+  await handleVersionCommand({ reply: async (content) => replies.push(content) });
+  assert.deepEqual(replies, [`v${getBuildInfo().version}`]);
 });

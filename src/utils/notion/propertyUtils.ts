@@ -111,30 +111,6 @@ export function getPageTitle(page: PageObjectResponse): string {
   throw new Error('ページタイトルが見つかりません');
 }
 
-export function getBooleanPropertyValue(page: PageObjectResponse, key: string): boolean {
-  const property = page.properties[key];
-  if (property && property.type === 'checkbox') {
-    return property.checkbox;
-  }
-  throw new Error(`Cannot get boolean property value for key: ${key}`);
-}
-
-export function getNumberPropertyValue(page: PageObjectResponse, key: string): number {
-  const property = page.properties[key];
-  if (property && property.type === 'number' && property.number) {
-    return property.number;
-  }
-  throw new Error(`Cannot get number property value for key: ${key}`);
-}
-
-export function getDatePropertyValue(page: PageObjectResponse, key: string): Date {
-  const property = page.properties[key];
-  if (property && property.type === 'date' && property.date) {
-    return new Date(property.date.start);
-  }
-  throw new Error(`Cannot get date property value for key: ${key}`);
-}
-
 export async function getRelationPropertyValue(
   client: Client,
   page: PageObjectResponse,
@@ -156,26 +132,4 @@ export async function getRelationPropertyValue(
     return relations;
   }
   throw new Error(`Cannot get relation property value for key: ${key}`);
-}
-
-export function clearStatusPropertyCache(databaseId?: string, propertyKey?: string): void {
-  if (!databaseId) {
-    statusCache.databaseStatusOptions.clear();
-    logger.info('全てのステータスプロパティキャッシュをクリアしました', { debug: true });
-    return;
-  }
-  if (!propertyKey) {
-    for (const key of statusCache.databaseStatusOptions.keys()) {
-      if (key.startsWith(`${databaseId}_`)) {
-        statusCache.databaseStatusOptions.delete(key);
-      }
-    }
-    logger.info(`データベース ${databaseId} のステータスプロパティキャッシュをクリアしました`, {
-      debug: true,
-    });
-    return;
-  }
-  const cacheKey = `${databaseId}_${propertyKey}`;
-  statusCache.databaseStatusOptions.delete(cacheKey);
-  logger.info(`キャッシュをクリア: ${cacheKey}`, { debug: true });
 }

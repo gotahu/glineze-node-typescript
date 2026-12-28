@@ -24,7 +24,6 @@ export class Logger extends EventEmitter {
     if (!Logger.instance) {
       Logger.instance = new Logger({
         loggerChannelId: env.DISCORD_LOG_CHANNEL_ID || '',
-        lineNotifyToken: env.LINE_NOTIFY_VOID_TOKEN || '',
         enableDebugOutput: env.NODE_ENV !== 'production',
       });
     }

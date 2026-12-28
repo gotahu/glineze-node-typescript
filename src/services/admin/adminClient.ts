@@ -144,18 +144,23 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     updateSaveDock(form);
   }
 
+  // practiceTemplateService.ts の AVAILABLE_PLACEHOLDERS と同じキーをそろえる（テストで確認）。
   const practicePreviewValues = {
-    accessText: '参加者のみ閲覧できます',
+    accessText: '○○駅から徒歩5分',
     dateLabel: '8/15(土)',
-    endDate: '2026-08-15',
-    eventId: 'practice-2026-08-15',
-    eventUrl: 'https://discord.com/events/123456789',
-    notionUrl: 'https://www.notion.so/example-practice',
-    placeText: '市民文化センター 練習室A',
-    startDate: '2026-08-15',
+    notionUrl: 'https://notion.so/0123456789abcdef0123456789abcdef',
+    pageId: '0123456789abcdef0123456789abcdef',
+    placeNames: '市民文化センター',
+    placeText: '市民文化センター\n練習室A\n○○駅から徒歩5分',
+    programText: '基礎合奏・演奏会曲',
+    publicityNotice: '＊渉外（佐藤）',
+    publicityText: '佐藤',
+    room: '練習室A',
+    teachersNotice: '＊山田先生がいらっしゃいます。',
+    teachersText: '山田先生',
     timeText: '18:00〜21:00',
     title: '合奏練習',
-    ttText: '基礎合奏・演奏会曲',
+    ttText: '基礎合奏・演奏会曲\n＊山田先生がいらっしゃいます。\n＊渉外（佐藤）',
   };
 
   function renderPreviewTemplate(preview, template, kind, validPlaceholders) {

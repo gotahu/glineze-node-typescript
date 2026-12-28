@@ -7,7 +7,7 @@ import {
   MessageFlags,
   SlashCommandBuilder,
 } from 'discord.js';
-import { CONFIG_DEFINITIONS, config, configService } from '../../config';
+import { CONFIG_DEFINITIONS, config, configService, isSensitiveConfigKey } from '../../config';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import {
@@ -274,13 +274,7 @@ const slashCommands = [
 export const slashCommandData = slashCommands.map((command) => command.toJSON());
 
 function displayValue(key: string, value: string): string {
-  const definition = Object.hasOwn(CONFIG_DEFINITIONS, key)
-    ? CONFIG_DEFINITIONS[key as keyof typeof CONFIG_DEFINITIONS]
-    : undefined;
-  const sensitive =
-    (definition && 'secret' in definition && definition.secret) ||
-    /(token|api[_-]?key|secret|password|credential|privatekey|publickey|webhook)/i.test(key);
-  return sensitive ? '••••••••' : value;
+  return isSensitiveConfigKey(key) ? '••••••••' : value;
 }
 
 function splitMessage(content: string, maxLength = 1900): string[] {
@@ -319,7 +313,8 @@ async function handleConfigCommand(interaction: ChatInputCommandInteraction) {
       });
     const chunks = splitMessage(lines.join('\n') || '設定はありません。');
     await interaction.editReply(chunks.shift()!);
-    for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+    for (const chunk of chunks)
+      await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -332,7 +327,8 @@ async function handleConfigCommand(interaction: ChatInputCommandInteraction) {
     }
     const chunks = splitMessage(`\`${key}\`: ${displayValue(key, value)}`);
     await interaction.editReply(chunks.shift()!);
-    for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+    for (const chunk of chunks)
+      await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
     return;
   }
 
@@ -452,7 +448,8 @@ async function handlePracticeTemplateCommand(
     .join('\n\n');
   const chunks = splitMessage(preview);
   await interaction.editReply(chunks.shift()!);
-  for (const chunk of chunks) await interaction.followUp({ content: chunk, ephemeral: true });
+  for (const chunk of chunks)
+    await interaction.followUp({ content: chunk, flags: MessageFlags.Ephemeral });
 }
 
 function describePracticeReminderResult(result: PracticeReminderResult): string {

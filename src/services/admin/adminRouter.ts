@@ -89,9 +89,6 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     res.set('Cache-Control', 'no-store');
     next();
   });
-  router.get('/assets/pico.min.css', (_req, res) => {
-    res.type('text/css').sendFile(path.resolve(require.resolve('@picocss/pico/css/pico.min.css')));
-  });
   router.get('/assets/tabler-icons.css', (_req, res) => {
     res
       .type('text/css')

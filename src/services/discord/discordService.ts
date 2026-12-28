@@ -1,13 +1,5 @@
 import { env } from '../../env';
-import {
-  ChannelType,
-  Client,
-  EmbedBuilder,
-  Events,
-  GatewayIntentBits,
-  MessageFlags,
-  Partials,
-} from 'discord.js';
+import { ChannelType, Client, Events, GatewayIntentBits, MessageFlags, Partials } from 'discord.js';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { NotionService } from '../notion/notionService';
@@ -27,9 +19,8 @@ import {
 import { handleAllMembersRoleForNewMember } from './allMembersRole';
 
 interface MessageContent {
-  content: string | EmbedBuilder[];
+  content: string;
   channelId: string;
-  threadId?: string;
 }
 
 interface RawMessageCreateData {
@@ -172,13 +163,12 @@ export class DiscordService {
         void logger.info(`Discord Client 警告: ${warning}`);
         console.warn('Discord Client 警告:', warning);
       })
-      .on('disconnect', () => {
-        void logger.info('Discord Client が切断されました');
-        console.warn('Discord Client が切断されました');
+      .on(Events.ShardDisconnect, ({ code }, shardId) => {
+        // 自動で再接続しない切断のときだけ発生する。
+        logger.error(`Discord から切断されました: shard=${shardId}, code=${code}`);
       })
-      .on('reconnecting', () => {
-        void logger.info('Discord Client が再接続中です');
-        console.log('Discord Client が再接続中です');
+      .on(Events.ShardReconnecting, (shardId) => {
+        logger.info(`Discord へ再接続しています: shard=${shardId}`);
       });
   }
 
@@ -217,7 +207,7 @@ export class DiscordService {
   }
 
   public async start(): Promise<void> {
-    const LOGIN_TIMEOUT_MS = 15000; // 30秒のタイムアウト
+    const LOGIN_TIMEOUT_MS = 15_000; // 15秒
     logger.info('Discord BOT のログインを試みます。');
     logRelayAvailability();
 
@@ -238,6 +228,7 @@ export class DiscordService {
     }
 
     logger.info('Discord ログインを開始します。');
+    let loginTimer: NodeJS.Timeout | undefined;
 
     try {
       // ログイン前の状態を確認
@@ -248,7 +239,7 @@ export class DiscordService {
       // タイムアウト付きでログインを試行
       const loginPromise = this.client.login(DISCORD_BOT_TOKEN);
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
+        loginTimer = setTimeout(() => {
           reject(
             new Error(
               `Discord ログインがタイムアウトしました（${LOGIN_TIMEOUT_MS}ms）。ネットワーク接続やDiscord APIの状態を確認してください。`
@@ -303,6 +294,8 @@ export class DiscordService {
       }
 
       throw error;
+    } finally {
+      clearTimeout(loginTimer);
     }
   }
 
@@ -318,11 +311,7 @@ export class DiscordService {
         throw new Error('Channel is not a TextChannel or is not sendable');
       }
 
-      if (Array.isArray(content) && content[0] instanceof EmbedBuilder) {
-        await channel.send({ embeds: content });
-      } else if (typeof content === 'string') {
-        await channel.send(content);
-      }
+      await channel.send(content);
 
       logger.info(`Content sent to ${channel.isThread() ? 'thread' : 'channel'}`);
     } catch (error) {
@@ -333,10 +322,6 @@ export class DiscordService {
 
   public async sendStringsToChannel(strings: string[], channelId: string) {
     await Promise.all(strings.map((content) => this.sendContentToChannel({ content, channelId })));
-  }
-
-  public async sendEmbedsToChannel(embeds: EmbedBuilder[], channelId: string, threadId?: string) {
-    await this.sendContentToChannel({ content: embeds, channelId, threadId });
   }
 
   public incrementMessageCount() {

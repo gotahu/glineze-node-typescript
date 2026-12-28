@@ -68,6 +68,12 @@ test('accepts an optional Discord log channel and rejects malformed channel IDs'
   assert.match(invalid.stderr, /DISCORD_LOG_CHANNEL_ID/);
 });
 
+test('starts without the unused relay webhook but still accepts an existing one', () => {
+  const missing = evaluateEnv({ DISCORD_RELAY_WEBHOOK: undefined });
+  assert.equal(missing.status, 0, missing.stderr);
+  assert.equal(evaluateEnv({}).status, 0);
+});
+
 test('requires complete HTTPS admin configuration only when enabled', () => {
   const missing = evaluateEnv({ ADMIN_ENABLED: 'true' });
   assert.equal(missing.status, 1);

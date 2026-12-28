@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { ADMIN_CLIENT_JS } = require('../dist/services/admin/adminClient.js');
+const { AVAILABLE_PLACEHOLDERS } = require('../dist/services/notion/practiceTemplateService.js');
 const { renderDashboard, renderSettingsForm } = require('../dist/services/admin/adminViews.js');
 
 const snapshot = {
@@ -74,4 +76,10 @@ test('invalid fields expose both their help text and server error to assistive t
   );
   assert.match(html, /id="setting-description-countdown_date"/);
   assert.match(html, /id="setting-feedback-countdown_date"[^]*?実在する日を入力してください。/);
+});
+
+test('previews every placeholder that the practice template supports', () => {
+  const block = ADMIN_CLIENT_JS.match(/const practicePreviewValues = \{([\s\S]*?)\n {2}\};/)[1];
+  const keys = [...block.matchAll(/^ {4}(\w+):/gm)].map((match) => match[1]);
+  assert.deepEqual(keys.toSorted(), [...AVAILABLE_PLACEHOLDERS].toSorted());
 });

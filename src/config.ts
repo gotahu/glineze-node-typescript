@@ -19,7 +19,6 @@ export const config = {
     configurationDatabaseId: env.NOTION_CONFIGURATION_DATABASEID,
   },
   app: { port: env.PORT },
-  repository: { path: env.REPOSITORY_PATH, branch: env.BRANCH },
   notionConfigs: configService.store.values,
   configurationPages: configService.repository.pages,
   initializeConfig: () => configService.initialize(),

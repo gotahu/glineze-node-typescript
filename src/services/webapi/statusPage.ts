@@ -1,7 +1,5 @@
 import { STATUS_STYLES } from './statusStyles';
 
-export const STATUS_REFRESH_INTERVAL_MS = 15_000;
-
 export type ServiceHealth = {
   id: string;
   name: string;

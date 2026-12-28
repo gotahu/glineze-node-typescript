@@ -1,5 +1,6 @@
 import { Message } from 'discord.js';
+import { getBuildInfo } from '../../../utils/buildInfo';
 
 export async function handleVersionCommand(message: Message) {
-  message.reply(`v${process.env.npm_package_version}`);
+  await message.reply(`v${getBuildInfo().version}`);
 }
