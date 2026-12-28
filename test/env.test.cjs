@@ -15,7 +15,6 @@ function evaluateEnv(
     PATH: globalThis.process.env.PATH,
     NODE_ENV: 'test',
     DISCORD_BOT_TOKEN: 'test-only-token',
-    DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
     NOTION_TOKEN: 'test-only-notion-token',
     NOTION_CONFIGURATION_DATABASEID: 'test-database-id',
     SESAME_ENABLED: 'false',
@@ -68,10 +67,22 @@ test('accepts an optional Discord log channel and rejects malformed channel IDs'
   assert.match(invalid.stderr, /DISCORD_LOG_CHANNEL_ID/);
 });
 
-test('starts without the unused relay webhook but still accepts an existing one', () => {
-  const missing = evaluateEnv({ DISCORD_RELAY_WEBHOOK: undefined });
-  assert.equal(missing.status, 0, missing.stderr);
-  assert.equal(evaluateEnv({}).status, 0);
+test('ignores a removed relay webhook variable left in the environment', () => {
+  for (const value of ['', 'not-a-url', 'https://example.com/webhook']) {
+    const result = evaluateEnv({ DISCORD_RELAY_WEBHOOK: value });
+    assert.equal(result.status, 0, result.stderr);
+  }
+});
+
+test('normalizes whitespace around the relay guild ID', () => {
+  const result = evaluateEnv(
+    { DISCORD_VOID_GUILD_ID: ' 123456789012345678\r' },
+    {
+      code: `const { env } = require(${JSON.stringify(envModule)}); console.log(JSON.stringify(env.DISCORD_VOID_GUILD_ID));`,
+    }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout), '123456789012345678');
 });
 
 test('requires complete HTTPS admin configuration only when enabled', () => {

@@ -13,8 +13,6 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     PORT: z.coerce.number().default(10000),
     DISCORD_BOT_TOKEN: z.string().min(1),
-    // 現在は使っていない。本番の .env から消した後に、定義ごと削除する。
-    DISCORD_RELAY_WEBHOOK: z.string().url().optional(),
     DISCORD_LOG_CHANNEL_ID: z
       .string()
       .regex(/^\d{17,20}$/)
@@ -37,7 +35,7 @@ const envSchema = z
     // 不正な値でも起動は止めず、ログイン回数を共通の枠で数える。
     TRUSTED_PROXY_SOURCE_IP: z.string().trim().optional(),
     BRANCH: z.string().default('refs/heads/main'),
-    DISCORD_VOID_GUILD_ID: z.string().optional(),
+    DISCORD_VOID_GUILD_ID: z.string().trim().optional(),
   })
   .superRefine((value, context) => {
     if (!value.ADMIN_ENABLED) return;

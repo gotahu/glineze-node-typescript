@@ -8,7 +8,14 @@ const SENSITIVE_KEY =
   /(authorization|cookie|token|api[_-]?key|secret|password|credential|private[_-]?key|public[_-]?key|webhook)/i;
 
 const SENSITIVE_PATTERNS: ReadonlyArray<[RegExp, string]> = [
-  [/\b(Bearer|Bot|Basic)\s+[\w.~+/=-]{8,}/gi, `$1 ${REDACTED}`],
+  [/(authorization["']?\s*[:=]\s*["']?(?:Bearer|Basic|Bot)\s+)[^\s"',}]+/gi, `$1${REDACTED}`],
+  // "Bearer authentication" のような普通の文を残すため、数字・記号・大小文字の混在を条件にする。
+  [
+    /\b([Bb]earer|BEARER|[Bb]asic|BASIC)\s+(?=[\w.~+/=-]*(?:[\d._~+/=-]|[a-z][A-Z]))[\w.~+/=-]{8,}/g,
+    `$1 ${REDACTED}`,
+  ],
+  // Discord の Bot トークン（ID.時刻.署名）。
+  [/\b[\w-]{23,30}\.[\w-]{6,7}\.[\w-]{27,}/g, REDACTED],
   [/(\/api\/(?:v\d+\/)?webhooks\/\d+\/)[\w-]+/gi, `$1${REDACTED}`],
   [/([?&](?:token|key|api_?key|secret|signature|sig|a)=)[^&\s"']+/gi, `$1${REDACTED}`],
 ];

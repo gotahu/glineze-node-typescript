@@ -94,14 +94,15 @@ async function retrieveParentChannel(channelName: string, guild: Guild) {
       return channel;
     }
   } catch (error) {
-    console.error(error);
+    logger.error('中継先のチャンネルを検索できませんでした', { error });
   }
 
   return null;
 }
 
-function getRelayGuildId(): string | undefined {
-  const guildId = env.DISCORD_VOID_GUILD_ID?.trim();
+/** 中継先サーバーのID。未設定または不正なら undefined を返す。 */
+export function getRelayGuildId(): string | undefined {
+  const guildId = env.DISCORD_VOID_GUILD_ID;
   return guildId && /^\d{17,20}$/.test(guildId) ? guildId : undefined;
 }
 
@@ -111,7 +112,7 @@ function getRelayGuildId(): string | undefined {
  */
 export function logRelayAvailability(): void {
   if (getRelayGuildId()) return;
-  if (env.DISCORD_VOID_GUILD_ID?.trim()) {
+  if (env.DISCORD_VOID_GUILD_ID) {
     logger.error('DISCORD_VOID_GUILD_ID が不正なため、メッセージの中継を停止します');
   } else {
     logger.info('DISCORD_VOID_GUILD_ID が未設定のため、メッセージの中継は無効です');
@@ -163,7 +164,7 @@ async function getParentChannel(message: Message): Promise<TextChannel | null> {
 
     return parentChannel;
   } catch (error) {
-    console.error(`getParentChannel: ` + error);
+    logger.error('中継先のチャンネルを用意できませんでした', { error });
   }
   return null;
 }
@@ -196,7 +197,7 @@ async function getThreadChannel(message: Message): Promise<ThreadChannel | null>
 
     return thread;
   } catch (error) {
-    console.error('getThreadChannel: ' + error);
+    logger.error('中継先のスレッドを用意できませんでした', { error });
   }
   return null;
 }
@@ -232,8 +233,6 @@ export async function relayMessage(message: Message) {
       `メッセージを中継しました: message=${message.id}, attachments=${message.attachments.size}`
     );
   } catch (error) {
-    console.error(
-      `Failed to relay message: ${error instanceof Error ? error.message : String(error)}`
-    );
+    logger.error(`メッセージ ${message.id} を中継できませんでした`, { error });
   }
 }

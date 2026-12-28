@@ -6,7 +6,6 @@ const { chromium } = require('playwright-core');
 
 Object.assign(globalThis.process.env, {
   DISCORD_BOT_TOKEN: 'test-only-token',
-  DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
   NOTION_TOKEN: 'test-only-token',
   NOTION_CONFIGURATION_DATABASEID: 'test-database',
   ADMIN_ENABLED: 'false',

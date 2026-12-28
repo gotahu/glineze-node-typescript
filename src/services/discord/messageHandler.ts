@@ -1,14 +1,14 @@
 import { ChannelType, DMChannel, Message, MessageType, PartialMessage } from 'discord.js';
-import { env } from '../../env';
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
 import { handleNotifyPracticesCommand } from './commands/PracticeCommand';
 import { replyShukinStatus } from './commands/ShukinCommand';
-import { relayMessage } from './functions/RelayFunction';
+import { getRelayGuildId, relayMessage } from './functions/RelayFunction';
 
 /** 中継先サーバーのIDが未設定のとき、サーバー不明のメッセージと誤って一致させない。 */
 function isRelayDestinationGuild(guildId: string | undefined): boolean {
-  return Boolean(env.DISCORD_VOID_GUILD_ID) && guildId === env.DISCORD_VOID_GUILD_ID;
+  const relayGuildId = getRelayGuildId();
+  return relayGuildId !== undefined && guildId === relayGuildId;
 }
 
 export class MessageHandler {

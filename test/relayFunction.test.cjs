@@ -75,6 +75,61 @@ test('does not mistake a message without a guild for the relay destination', asy
   assert.equal(send.mock.callCount(), 1);
 });
 
+test('does not relay messages posted in the relay destination itself', async (t) => {
+  const originalGuildId = env.DISCORD_VOID_GUILD_ID;
+  t.after(() => {
+    env.DISCORD_VOID_GUILD_ID = originalGuildId;
+  });
+  env.DISCORD_VOID_GUILD_ID = '123456789012345678';
+  const send = t.mock.method(relay, 'relayMessage', async () => {});
+
+  await new MessageHandler({}).handleMessageUpdate(
+    { editedTimestamp: null },
+    {
+      guild: { id: '123456789012345678' },
+      channel: { type: ChannelType.GuildText },
+      editedTimestamp: 1000,
+    }
+  );
+
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test('sends relay failures through the redacting logger only', async (t) => {
+  const originalGuildId = env.DISCORD_VOID_GUILD_ID;
+  t.after(() => {
+    env.DISCORD_VOID_GUILD_ID = originalGuildId;
+  });
+  env.DISCORD_VOID_GUILD_ID = '123456789012345678';
+  const failure = new Error('Missing Access');
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const direct = t.mock.method(globalThis.console, 'error', () => {});
+
+  await relayMessage({
+    id: 'message-id',
+    content: '本文',
+    author: {},
+    guild: { name: 'relay-failure' },
+    channel: { isDMBased: () => false, isThread: () => false, name: 'general' },
+    client: {
+      guilds: {
+        fetch: async () => ({
+          channels: {
+            cache: new Collection(),
+            fetch: async () => new Collection(),
+            create: async () => {
+              throw failure;
+            },
+          },
+        }),
+      },
+    },
+  });
+
+  assert.equal(direct.mock.callCount(), 0);
+  assert.equal(errors.mock.calls[0].arguments[1].error, failure);
+});
+
 test('never replies with the server address to a GLOBALIP post', async (t) => {
   t.mock.method(relay, 'relayMessage', async () => {});
   const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('no external request'));

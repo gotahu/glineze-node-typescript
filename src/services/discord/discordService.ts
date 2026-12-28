@@ -161,7 +161,6 @@ export class DiscordService {
       })
       .on('warn', (warning) => {
         void logger.info(`Discord Client 警告: ${warning}`);
-        console.warn('Discord Client 警告:', warning);
       })
       .on(Events.ShardDisconnect, ({ code }, shardId) => {
         // 自動で再接続しない切断のときだけ発生する。

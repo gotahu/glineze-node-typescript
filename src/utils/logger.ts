@@ -5,7 +5,6 @@ import { formatLogMetadata, redactSecrets } from './logMetadata';
 
 const KNOWN_SECRETS = [
   env.DISCORD_BOT_TOKEN,
-  env.DISCORD_RELAY_WEBHOOK,
   env.NOTION_TOKEN,
   env.NOTION_AUTOMATION_VERIFICATION_TOKEN,
   env.ADMIN_AUTH_SECRET,

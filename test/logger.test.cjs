@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
+const { redactSecrets } = require('../dist/utils/logMetadata.js');
 
 function checkLogRouting(channelId) {
   const loggerModule = path.resolve('dist/utils/logger.js');
@@ -26,7 +27,6 @@ function checkLogRouting(channelId) {
       PATH: globalThis.process.env.PATH,
       NODE_ENV: 'test',
       DISCORD_BOT_TOKEN: 'test-only-token',
-      DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
       NOTION_TOKEN: 'test-only-notion-token',
       NOTION_CONFIGURATION_DATABASEID: 'test-database-id',
       ...(channelId ? { DISCORD_LOG_CHANNEL_ID: channelId } : {}),
@@ -61,7 +61,6 @@ function runLogger(body, env = {}) {
         DISCORD_BOT_TOKEN: 'discord-token-value',
         NOTION_TOKEN: 'notion-token-value',
         NOTION_CONFIGURATION_DATABASEID: 'test-database-id',
-        DISCORD_RELAY_WEBHOOK: 'https://example.com/webhook',
         ...env,
       },
       encoding: 'utf8',
@@ -127,4 +126,30 @@ test('forwards only the redacted message to Discord', () => {
   );
 
   assert.equal(stdout, 'FORWARDED "failed with [REDACTED]"\n');
+});
+
+test('redacts authentication values without damaging ordinary sentences', () => {
+  for (const sentence of [
+    'Bot permission denied',
+    'Bot connected-to-gateway',
+    'Discord Bot initialized successfully',
+    'Basic authentication required',
+    'invalid Bearer authentication',
+  ]) {
+    assert.equal(redactSecrets(sentence), sentence);
+  }
+
+  const botToken = ['MTIzNDU2Nzg5MDEyMzQ1Njc4', 'GabcDE', 'x'.repeat(38)].join('.');
+  for (const [text, secret] of [
+    [`Bot ${botToken}`, botToken],
+    [`token was ${botToken}`, botToken],
+    ['Bearer ntn_abcdefgh', 'ntn_abcdefgh'],
+    ['Basic dXNlcjpwYXNz', 'dXNlcjpwYXNz'],
+    ['"authorization": "Bearer onlyletters"', 'onlyletters'],
+    ['https://discord.com/api/webhooks/123/webhook-token', 'webhook-token'],
+  ]) {
+    const redacted = redactSecrets(text);
+    assert.equal(redacted.includes(secret), false, text);
+    assert.match(redacted, /\[REDACTED\]/);
+  }
 });

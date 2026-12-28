@@ -12,7 +12,6 @@ export const configService = new ConfigService(
 export const config = {
   discord: {
     botToken: env.DISCORD_BOT_TOKEN,
-    relayWebhook: env.DISCORD_RELAY_WEBHOOK,
   },
   notion: {
     token: env.NOTION_TOKEN,
