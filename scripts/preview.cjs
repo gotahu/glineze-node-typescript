@@ -65,7 +65,8 @@ async function main() {
           updated: false,
           message: '組み込みテンプレートを使用中です。',
         }),
-        getTemplatePreview: () => '{{date}} の練習連絡（プレビュー）',
+        getTemplatePreview: () => '{{dateLabel}} の練習連絡（プレビュー）',
+        validateTemplate: () => undefined,
         reload: async () => ({
           source: 'builtin',
           updated: true,

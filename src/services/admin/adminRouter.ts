@@ -16,7 +16,11 @@ import {
 import { logger } from '../../utils/logger';
 import { createLoginRateLimitKey } from '../webapi/clientAddress';
 import { ADMIN_CLIENT_JS } from './adminClient';
-import { AdminConsoleService, AdminOperationError } from './adminConsoleService';
+import {
+  AdminConsoleService,
+  AdminOperationError,
+  AdminTemplateSaveError,
+} from './adminConsoleService';
 import { AdminLoginLinkService } from './adminLoginLinkService';
 import { AdminLoginTokenService } from './adminLoginTokenService';
 import { ADMIN_STYLES } from './adminStyles';
@@ -206,17 +210,16 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     const practiceTemplateBody = input[PRACTICE_TEMPLATE_BODY_FIELD];
     delete input[PRACTICE_TEMPLATE_BODY_FIELD];
     try {
-      await options.consoleService.updateAllSettings(input);
-      if (typeof practiceTemplateBody === 'string') {
-        await options.consoleService.updatePracticeTemplate(practiceTemplateBody);
-      }
+      const updatedKeys = await options.consoleService.updateAllSettings(
+        input,
+        practiceTemplateBody
+      );
       logger.info(
-        `管理画面から設定を一括更新しました: ${Object.keys(input).join(', ')}（actor: notion-admin-session）`
+        `管理画面から設定を保存しました: ${updatedKeys.join(', ') || '設定の変更なし'}（actor: notion-admin-session）`
       );
       res.redirect(303, '/admin/settings?result=saved');
     } catch (error) {
-      const status =
-        error instanceof ConfigValidationError || error instanceof AdminOperationError ? 400 : 503;
+      const status = settingsErrorStatus(error);
       renderAllSettingsPage(req, res, options.consoleService, status, safeAdminError(error), {
         fieldErrors: error instanceof ConfigValidationError ? { [error.key]: error.message } : {},
         submittedInput: {
@@ -269,14 +272,13 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     }
     const input = bodyWithoutCsrf(req.body);
     try {
-      await options.consoleService.updateSettings(category, input);
+      const updatedKeys = await options.consoleService.updateSettings(category, input);
       logger.info(
-        `管理画面から設定を更新しました: ${Object.keys(input).join(', ')}（actor: notion-admin-session）`
+        `管理画面から設定を保存しました: ${updatedKeys.join(', ') || '設定の変更なし'}（actor: notion-admin-session）`
       );
       res.redirect(303, `/admin/settings?result=saved#${category}`);
     } catch (error) {
-      const status =
-        error instanceof ConfigValidationError || error instanceof AdminOperationError ? 400 : 503;
+      const status = settingsErrorStatus(error);
       renderAllSettingsPage(req, res, options.consoleService, status, safeAdminError(error), {
         category,
         fieldErrors: error instanceof ConfigValidationError ? { [error.key]: error.message } : {},
@@ -413,7 +415,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
   router.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
     void _next;
     const status = isCsrfError(error) ? 403 : getHttpStatus(error) === 413 ? 413 : 503;
-    logger.error(`管理画面の操作に失敗しました: ${safeAdminError(error)}`);
+    logger.error(`管理画面の操作に失敗しました: ${safeAdminError(error)}`, { error });
     if (!res.headersSent) {
       res
         .status(status)
@@ -568,8 +570,16 @@ function getNotice(value: unknown): string | undefined {
   return typeof value === 'string' ? notices[value] : undefined;
 }
 
+/** 設定を保存できなかったときの応答コード。入力の誤りでなければ、原因をログに残す。 */
+function settingsErrorStatus(error: unknown): number {
+  if (error instanceof ConfigValidationError || error instanceof AdminOperationError) return 400;
+  logger.error('管理画面からの設定の保存に失敗しました', { error });
+  return 503;
+}
+
 function safeAdminError(error: unknown): string {
   if (
+    error instanceof AdminTemplateSaveError ||
     error instanceof ConfigValidationError ||
     error instanceof ConfigEffectError ||
     error instanceof ConfigPartialUpdateError ||

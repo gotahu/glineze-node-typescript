@@ -257,7 +257,8 @@ export class PracticeTemplateService {
     );
   }
 
-  private validateTemplate(template: string): void {
+  /** 保存や利用ができない本文なら、理由を示す例外を投げる。 */
+  public validateTemplate(template: string): void {
     if (!template.trim()) throw new Error('コードブロックが空です');
     if (template.length > MAX_TEMPLATE_LENGTH) {
       throw new Error(`テンプレートが ${MAX_TEMPLATE_LENGTH} 文字を超えています`);

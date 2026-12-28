@@ -60,11 +60,11 @@ async function createSubject(t) {
       operations.push(['verify-notion', key, value]);
       return { id: value, name: 'テストDB' };
     },
-    updateAllSettings: async (input) => {
-      operations.push(['save', input]);
+    updateAllSettings: async (input, practiceTemplateBody) => {
+      operations.push(['save', input, practiceTemplateBody]);
       Object.assign(values, input);
+      return Object.keys(input);
     },
-    updatePracticeTemplate: async () => undefined,
     reloadConfig: async () => operations.push(['reload-config']),
     reloadPracticeTemplate: async () => operations.push(['reload-template']),
     rotateLoginLink: async () => operations.push(['rotate-link']),
@@ -110,7 +110,7 @@ async function createSubject(t) {
     }
   });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  return { page, origin, documents, operations };
+  return { page, origin, documents, operations, values };
 }
 
 async function edit(page, key, value) {
@@ -177,6 +177,28 @@ test('htmx checks work after navigation, save and system actions without documen
   await verify(page, 'countdown_channelid');
   assert.equal(operations.filter(([name]) => name === 'save').length, 1);
   assert.equal(documents.length, 1, 'only the initial visit may load a document');
+});
+
+test('saving sends only edited fields so that other changes are not rolled back', async (t) => {
+  const { page, origin, operations, values } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  values.countdown_channelid = '999999999999999999'; // 画面を開いた後の、ほかの人による変更。
+  await edit(page, 'countdown_title', '編集した演奏会');
+  await page.locator('[data-save-button]').click();
+  await waitForSaved(page);
+  await page.locator('#setting-sesame_enabled').check();
+  await page.locator('[data-save-button]').click();
+  await page.waitForFunction(() => globalThis.document.querySelector('[data-save-dock]').hidden);
+  await waitForSaved(page);
+
+  assert.deepEqual(operations, [
+    ['save', { countdown_title: '編集した演奏会' }, undefined],
+    ['save', { sesame_enabled: 'true' }, undefined],
+  ]);
+  assert.equal(
+    await page.locator('#setting-countdown_channelid').inputValue(),
+    '999999999999999999'
+  );
 });
 
 test('verification failures keep edits and show feedback without submitting the form', async (t) => {

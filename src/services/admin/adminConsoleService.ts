@@ -1,6 +1,7 @@
 import {
   CONFIG_DEFINITIONS,
   ConfigCategory,
+  ConfigEffectError,
   ConfigKey,
   ConfigService,
   isConfigKey,
@@ -10,9 +11,13 @@ import type { Client } from '@notionhq/client';
 import { env } from '../../env';
 import {
   AVAILABLE_PLACEHOLDERS,
+  PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY,
   PracticeTemplateReloadResult,
 } from '../notion/practiceTemplateService';
+import { areUUIDsEqual } from '../../utils/notionUtils';
 import { AdminLoginLinkService } from './adminLoginLinkService';
+
+const NOTHING_SUBMITTED = '変更する設定を入力してください。';
 
 export type AdminSettingField = {
   key: ConfigKey;
@@ -29,6 +34,8 @@ export type AdminSettingField = {
 type PracticeTemplateAdminService = {
   getStatus(): PracticeTemplateReloadResult;
   getTemplatePreview(): string;
+  /** 保存できない本文なら例外を投げる。 */
+  validateTemplate(template: string): void;
   reload(): Promise<PracticeTemplateReloadResult>;
   updateTemplate(template: string): Promise<PracticeTemplateReloadResult>;
 };
@@ -102,40 +109,121 @@ export class AdminConsoleService {
   public async updateSettings(
     category: ConfigCategory,
     input: Readonly<Record<string, string>>
-  ): Promise<void> {
-    const updates: Record<string, string> = {};
-    for (const [key, value] of Object.entries(input)) {
+  ): Promise<string[]> {
+    for (const key of Object.keys(input)) {
       if (!isConfigKey(key) || CONFIG_DEFINITIONS[key].category !== category) {
         throw new AdminOperationError(`この画面から設定 ${key} は変更できません。`);
       }
-      const definition = CONFIG_DEFINITIONS[key];
-      const secret = 'secret' in definition && Boolean(definition.secret);
-      if (secret && value.trim() === '') continue;
-      updates[key] = value;
     }
-
-    if (Object.keys(updates).length === 0) {
-      throw new AdminOperationError('変更する設定を入力してください。');
-    }
-    await this.configs.updateMany(updates);
+    const submitted = this.collectSubmitted(input);
+    if (submitted.size === 0) throw new AdminOperationError(NOTHING_SUBMITTED);
+    return this.configs.updateMany(this.withoutUnchanged(submitted));
   }
 
-  public async updateAllSettings(input: Readonly<Record<string, string>>): Promise<void> {
-    const updates: Record<string, string> = {};
-    for (const [key, value] of Object.entries(input)) {
-      if (!isConfigKey(key)) {
-        throw new AdminOperationError(`設定 ${key} は変更できません。`);
-      }
-      const definition = CONFIG_DEFINITIONS[key];
-      const secret = 'secret' in definition && Boolean(definition.secret);
-      if (secret && value.trim() === '') continue;
-      updates[key] = value;
+  /**
+   * 設定と練習連絡の本文をまとめて保存する。
+   * 本文の不備で設定だけが保存されることのないよう、書き込む前に両方を確かめる。
+   * @returns 書き込んだ設定のキー
+   */
+  public async updateAllSettings(
+    input: Readonly<Record<string, string>>,
+    practiceTemplateBody?: string
+  ): Promise<string[]> {
+    const submitted = this.collectSubmitted(input);
+    if (submitted.size === 0 && practiceTemplateBody === undefined) {
+      throw new AdminOperationError(NOTHING_SUBMITTED);
     }
 
-    if (Object.keys(updates).length === 0) {
-      throw new AdminOperationError('変更する設定を入力してください。');
+    const updates = this.withoutUnchanged(submitted);
+    const template =
+      practiceTemplateBody === undefined ? undefined : toLineFeeds(practiceTemplateBody);
+    if (template === undefined || !this.isPracticeTemplateChanged(template)) {
+      return this.configs.updateMany(updates);
     }
-    await this.configs.updateMany(updates);
+    this.assertPracticeTemplateSavable(template, updates[PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY]);
+
+    // 反映だけに失敗したときは設定を保存できているので、本文の保存は続ける。
+    let effectError: ConfigEffectError | undefined;
+    let updatedKeys: string[] = [];
+    try {
+      updatedKeys = await this.configs.updateMany(updates);
+    } catch (error) {
+      if (!(error instanceof ConfigEffectError)) throw error;
+      effectError = error;
+    }
+    try {
+      await this.updatePracticeTemplate(template);
+    } catch (error) {
+      throw new AdminTemplateSaveError(
+        [
+          effectError?.message ?? (updatedKeys.length > 0 ? 'ほかの設定は保存しました。' : ''),
+          '練習連絡の本文は保存できませんでした。テンプレートページの構成と共有設定を確認してください。',
+        ]
+          .filter(Boolean)
+          .join(' '),
+        { cause: error }
+      );
+    }
+    if (effectError) throw effectError;
+    return updatedKeys;
+  }
+
+  /** 入力のうち、保存の対象になるものを取り出す。空欄の秘密値と、未設定のまま空の項目は除く。 */
+  private collectSubmitted(input: Readonly<Record<string, string>>): Map<ConfigKey, string> {
+    const submitted = new Map<ConfigKey, string>();
+    for (const [key, value] of Object.entries(input)) {
+      if (!isConfigKey(key)) throw new AdminOperationError(`設定 ${key} は変更できません。`);
+      const definition = CONFIG_DEFINITIONS[key];
+      const secret = 'secret' in definition && Boolean(definition.secret);
+      if (value.trim() === '' && (secret || !this.configs.getOptional(key))) continue;
+      submitted.set(key, toLineFeeds(value));
+    }
+    return submitted;
+  }
+
+  /** 現在の値と同じものを除く。以前に保存された、今の検証に通らない値も、変えなければ妨げない。 */
+  private withoutUnchanged(submitted: ReadonlyMap<ConfigKey, string>): Record<string, string> {
+    return Object.fromEntries(
+      [...submitted].filter(([key, value]) => {
+        const current = this.configs.getOptional(key);
+        return current === undefined || toLineFeeds(current) !== value;
+      })
+    );
+  }
+
+  private isPracticeTemplateChanged(template: string): boolean {
+    const current = this.runtime.notion.practiceTemplateService.getTemplatePreview();
+    return template !== toLineFeeds(current);
+  }
+
+  /** 本文を保存してよいか、何も書き込まないうちに確かめる。 */
+  private assertPracticeTemplateSavable(template: string, submittedPageId?: string): void {
+    try {
+      this.runtime.notion.practiceTemplateService.validateTemplate(template);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new AdminOperationError(`練習連絡の本文を保存できません: ${reason}`);
+    }
+
+    const currentPageId = this.configs.getOptional(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY);
+    if (submittedPageId && !(currentPageId && areUUIDsEqual(submittedPageId, currentPageId))) {
+      // 画面の本文は変更前のページのもの。続けて書くと、新しいページの本文を失う。
+      throw new AdminOperationError(
+        'テンプレートページの変更と本文の編集は同時に保存できません。先にページだけを変更し、新しいページの本文を確認してから編集してください。'
+      );
+    }
+    if (!currentPageId) {
+      throw new AdminOperationError(
+        '練習連絡の本文を保存するには、先に「練習連絡テンプレートページ」を設定してください。'
+      );
+    }
+    // 読込に失敗していると、画面には組み込みや以前のページの本文が出ている。
+    const { pageId: loadedPageId } = this.runtime.notion.practiceTemplateService.getStatus();
+    if (!loadedPageId || !areUUIDsEqual(loadedPageId, currentPageId)) {
+      throw new AdminOperationError(
+        '設定中のテンプレートページから本文を読み込めていないため、上書きを防ぐために保存を中止しました。テンプレートを再読込してから編集してください。'
+      );
+    }
   }
 
   public getPracticeTemplate() {
@@ -154,7 +242,7 @@ export class AdminConsoleService {
   }
 
   public updatePracticeTemplate(template: string): Promise<PracticeTemplateReloadResult> {
-    if (template === this.runtime.notion.practiceTemplateService.getTemplatePreview()) {
+    if (!this.isPracticeTemplateChanged(toLineFeeds(template))) {
       return Promise.resolve(this.runtime.notion.practiceTemplateService.getStatus());
     }
     return this.runtime.notion.practiceTemplateService.updateTemplate(template);
@@ -249,6 +337,19 @@ function isDiscordChannelKey(key: ConfigKey): boolean {
 
 function isNotionDatabaseKey(key: ConfigKey): boolean {
   return /_databaseid$/.test(key);
+}
+
+/** フォームの送信方法によって改行コードが変わるため、比較と保存の前にそろえる。 */
+function toLineFeeds(value: string): string {
+  return value.replaceAll('\r\n', '\n');
+}
+
+/** 設定の保存後に、練習連絡の本文だけを保存できなかった。 */
+export class AdminTemplateSaveError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'AdminTemplateSaveError';
+  }
 }
 
 export class AdminOperationError extends Error {

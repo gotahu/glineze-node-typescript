@@ -5,10 +5,17 @@ globalThis.process.env.SESAME_ENABLED = 'true';
 
 const { ConfigService } = require('../dist/config/service.js');
 const { ConfigStore } = require('../dist/config/store.js');
+const { CONFIG_DEFINITIONS, ConfigValidationError } = require('../dist/config/definitions.js');
+const { ConfigEffectError } = require('../dist/config/service.js');
+const { PracticeTemplateService } = require('../dist/services/notion/practiceTemplateService.js');
 const {
   AdminConsoleService,
   AdminOperationError,
+  AdminTemplateSaveError,
 } = require('../dist/services/admin/adminConsoleService.js');
+
+const PAGE_ID = '0123456789abcdef0123456789abcdef';
+const OTHER_PAGE_ID = 'fedcba9876543210fedcba9876543210';
 
 function createSubject(values = {}, discord, notionClient) {
   const updates = [];
@@ -16,14 +23,15 @@ function createSubject(values = {}, discord, notionClient) {
   const store = new ConfigStore();
   for (const [key, value] of Object.entries(values)) store.values.set(key, value);
   const repository = {
-    pages: new Map(),
+    pages: new Map(Object.keys(CONFIG_DEFINITIONS).map((key) => [key, {}])),
     load: async () => ({ values: new Map(store.values), pages: new Map() }),
     update: async (key, value) => updates.push([key, value]),
   };
   const configs = new ConfigService(repository, store);
   const template = {
-    getStatus: () => ({ source: 'builtin', updated: false, message: '組み込み' }),
+    getStatus: () => ({ source: 'notion', updated: false, message: '', pageId: PAGE_ID }),
     getTemplatePreview: () => 'template {{dateLabel}}',
+    validateTemplate: (body) => new PracticeTemplateService({}).validateTemplate(body),
     reload: async () => ({ source: 'builtin', updated: true, message: '再読込済み' }),
     updateTemplate: async (body) => {
       templateUpdates.push(body);
@@ -37,7 +45,7 @@ function createSubject(values = {}, discord, notionClient) {
     },
     ...(discord ? { discord } : {}),
   });
-  return { subject, updates, templateUpdates };
+  return { subject, updates, templateUpdates, template, configs };
 }
 
 test('never returns stored secret values in a settings view model', () => {
@@ -186,6 +194,113 @@ test('updates settings from multiple sections in one save', async () => {
     ['countdown_title', '夏の演奏会'],
     ['practice_remind_threadid', '123456789012345678'],
   ]);
+});
+
+test('saves an unrelated setting while optional settings are unset or no longer valid', async () => {
+  const { subject, updates } = createSubject({
+    countdown_title: '演奏会',
+    countdown_message: '1行目\n2行目',
+    practice_databaseid: 'stored-before-validation',
+  });
+  // JavaScript を使わない送信では、触っていない項目もすべて届く。
+  const form = {
+    countdown_title: '新しい演奏会',
+    countdown_message: '1行目\r\n2行目',
+    practice_databaseid: 'stored-before-validation',
+    reminder_databaseid: '',
+    practice_announcement_template_page_id: '',
+    sesame_app_api_url: '',
+    sesame_app_api_key: '',
+  };
+
+  assert.deepEqual(await subject.updateAllSettings(form), ['countdown_title']);
+  assert.deepEqual(updates, [['countdown_title', '新しい演奏会']]);
+
+  await assert.rejects(
+    subject.updateAllSettings({ countdown_title: '' }),
+    ConfigValidationError,
+    'a configured value cannot be cleared'
+  );
+});
+
+test('writes nothing when the practice template body is invalid', async () => {
+  const { subject, updates, templateUpdates } = createSubject({
+    practice_announcement_template_page_id: PAGE_ID,
+  });
+
+  await assert.rejects(
+    subject.updateAllSettings({ countdown_title: '演奏会' }, '{{unknown}}'),
+    (error) => error instanceof AdminOperationError && /未対応.*unknown/.test(error.message)
+  );
+  assert.deepEqual(updates, []);
+  assert.deepEqual(templateUpdates, []);
+});
+
+test('never writes the displayed body to a template page changed in the same save', async () => {
+  const { subject, updates, templateUpdates } = createSubject({
+    practice_announcement_template_page_id: PAGE_ID,
+  });
+
+  await assert.rejects(
+    subject.updateAllSettings(
+      { practice_announcement_template_page_id: OTHER_PAGE_ID },
+      '編集した本文'
+    ),
+    /同時に保存できません/
+  );
+  assert.deepEqual(updates, []);
+
+  // 本文に触れていなければ、ページだけを変更する。
+  await subject.updateAllSettings(
+    { practice_announcement_template_page_id: OTHER_PAGE_ID },
+    'template {{dateLabel}}'
+  );
+  assert.deepEqual(updates, [['practice_announcement_template_page_id', OTHER_PAGE_ID]]);
+  // 新しいページの読込に失敗していれば、画面の本文は古いページのままである。
+  await assert.rejects(subject.updateAllSettings({}, '編集した本文'), /読み込めていない/);
+  assert.deepEqual(templateUpdates, []);
+});
+
+test('requires a template page before saving a body and accepts another ID notation', async () => {
+  const unset = createSubject();
+  await assert.rejects(unset.subject.updateAllSettings({}, '本文'), /先に.*テンプレートページ/);
+
+  const { subject, templateUpdates } = createSubject({
+    practice_announcement_template_page_id: PAGE_ID,
+  });
+  const hyphenated = '01234567-89ab-cdef-0123-456789abcdef';
+  await subject.updateAllSettings(
+    { practice_announcement_template_page_id: hyphenated },
+    '1行目\r\n2行目'
+  );
+  assert.deepEqual(templateUpdates, ['1行目\n2行目']);
+});
+
+test('tells which part was saved when only the template body fails', async () => {
+  const { subject, updates, template, configs, templateUpdates } = createSubject({
+    practice_announcement_template_page_id: PAGE_ID,
+  });
+  const saveTemplate = template.updateTemplate;
+  template.updateTemplate = async () => {
+    throw new Error('Notion unavailable');
+  };
+  await assert.rejects(
+    subject.updateAllSettings({ countdown_title: '演奏会' }, '新しい本文'),
+    (error) => error instanceof AdminTemplateSaveError && /ほかの設定は保存/.test(error.message)
+  );
+  assert.equal(updates.length, 1);
+
+  template.updateTemplate = saveTemplate;
+  configs.setEffectHandlers({
+    'bot-profile': () => {
+      throw new Error('Discord unavailable');
+    },
+  });
+  await assert.rejects(
+    subject.updateAllSettings({ countdown_title: '次の演奏会' }, '新しい本文'),
+    ConfigEffectError
+  );
+  assert.deepEqual(templateUpdates, ['新しい本文']);
 });
 
 test('exposes a safe system summary and practice-template preview', () => {

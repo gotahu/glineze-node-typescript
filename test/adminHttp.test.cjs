@@ -17,6 +17,7 @@ const {
   AdminConsoleService,
   AdminOperationError,
 } = require('../dist/services/admin/adminConsoleService.js');
+const { PracticeTemplateService } = require('../dist/services/notion/practiceTemplateService.js');
 const { AdminLoginTokenService } = require('../dist/services/admin/adminLoginTokenService.js');
 const { WebServerService } = require('../dist/services/webapi/webServerService.js');
 
@@ -77,8 +78,14 @@ function createSubject(adminOverrides = {}) {
           },
         },
         practiceTemplateService: {
-          getStatus: () => ({ source: 'builtin', updated: false, message: '組み込み' }),
+          getStatus: () => ({
+            source: 'notion',
+            updated: false,
+            message: '読込済み',
+            pageId: '0123456789abcdef0123456789abcdef',
+          }),
           getTemplatePreview: () => 'preview {{dateLabel}}',
+          validateTemplate: (body) => new PracticeTemplateService({}).validateTemplate(body),
           reload: async () => ({ source: 'builtin', updated: true, message: '再読込済み' }),
           updateTemplate: async (body) => {
             templateUpdates.push(body);
@@ -474,9 +481,65 @@ test('shows every setting on one page and verifies Discord and Notion destinatio
   assert.equal(saved.headers.get('location'), '/admin/settings?result=saved');
   assert.deepEqual(updates, [
     ['countdown_title', '秋の演奏会'],
-    ['practice_remind_threadid', '234567890123456789'],
     ['sesame_enabled', 'true'],
   ]);
+});
+
+test('checks the template before saving and never copies the old body to a new page', async (t) => {
+  const { webServer, tokenService, updates, templateUpdates } = createSubject();
+  t.after(async () => webServer.stop());
+  if (!webServer.server.listening) await once(webServer.server, 'listening');
+  const origin = `http://127.0.0.1:${webServer.server.address().port}`;
+  const cookie = await authenticate(origin, tokenService);
+  const page = await globalThis.fetch(`${origin}/admin/settings`, { headers: { cookie } });
+  const csrf = extractCsrf(await page.text());
+  const save = (fields) =>
+    globalThis.fetch(`${origin}/admin/settings`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new globalThis.URLSearchParams({ _csrf: csrf, ...fields }),
+    });
+  const newPage = { practice_announcement_template_page_id: 'fedcba9876543210fedcba9876543210' };
+
+  const invalid = await save({ countdown_title: '別の題', practice_template_body: '{{unknown}}' });
+  assert.equal(invalid.status, 400);
+  const invalidHtml = await invalid.text();
+  assert.match(invalidHtml, /未対応のプレースホルダー/);
+  assert.match(invalidHtml, /value="別の題"/);
+  assert.match(invalidHtml, /{{unknown}}<\/textarea>/);
+
+  const conflicting = await save({ ...newPage, practice_template_body: '編集後' });
+  assert.equal(conflicting.status, 400);
+  assert.deepEqual(updates, []);
+
+  const moved = await save({ ...newPage, practice_template_body: 'preview {{dateLabel}}' });
+  assert.equal(moved.status, 303);
+  assert.deepEqual(updates, [Object.entries(newPage)[0]]);
+  assert.deepEqual(templateUpdates, []);
+});
+
+test('saves only the template body when no setting was sent', async (t) => {
+  const { webServer, tokenService, updates, templateUpdates } = createSubject();
+  t.after(async () => webServer.stop());
+  if (!webServer.server.listening) await once(webServer.server, 'listening');
+  const origin = `http://127.0.0.1:${webServer.server.address().port}`;
+  const cookie = await authenticate(origin, tokenService);
+  const page = await globalThis.fetch(`${origin}/admin/settings`, { headers: { cookie } });
+
+  const saved = await globalThis.fetch(`${origin}/admin/settings`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new globalThis.URLSearchParams({
+      _csrf: extractCsrf(await page.text()),
+      practice_template_body: '次回は {{dateLabel}}',
+    }),
+  });
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual(updates, []);
+  assert.deepEqual(templateUpdates, ['次回は {{dateLabel}}']);
 });
 
 test('escapes settings and never emits stored secrets into admin HTML', async (t) => {

@@ -428,13 +428,19 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     if (pendingSubmissions.has(form)) return;
     pendingSubmissions.add(form);
     const scrollPosition = window.scrollY;
+    const savesAllSettings = url.pathname === '/admin/settings' && method === 'POST';
     const data = new FormData(form);
+    if (savesAllSettings) {
+      // 触っていない項目を送ると、画面を開いた後のほかの人の変更を古い値で戻してしまう。
+      for (const field of getSettingFields(form)) {
+        if (getSettingFieldValue(field) === field.dataset.initialValue) data.delete(field.name);
+      }
+    }
     if (submitter?.name) data.set(submitter.name, submitter.value);
     const body = new URLSearchParams();
     for (const [name, value] of data.entries()) {
       if (typeof value === 'string') body.append(name, value);
     }
-    const savesAllSettings = url.pathname === '/admin/settings' && method === 'POST';
     const hadUnsavedChanges = !document.querySelector('[data-save-dock]')?.hidden;
     const initialFieldValues = new Map(
       getSettingFields(form)
