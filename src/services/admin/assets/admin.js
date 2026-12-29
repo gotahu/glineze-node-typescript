@@ -380,17 +380,23 @@
     const body = toSearchParams(new FormData(form, submitter));
     setSubmitterBusy(submitter, true);
     try {
-      const { html } = await fetchPage(submitter.formAction, { method: 'POST', body });
+      const { response, html } = await fetchPage(submitter.formAction, { method: 'POST', body });
+      // 待つあいだに別の画面へ移っていれば、結果を出す場所はもうない。
+      if (!submitter.isConnected) return;
+      if (response.status === 401 || response.status === 403) {
+        // ログインやフォームの期限切れ。案内どおり再読込できるよう、URL は今の画面のままにする。
+        replacePage(html, window.location.href, 'none');
+        return;
+      }
       const feedback = getVerificationFeedback(submitter);
       const result = new DOMParser().parseFromString(html, 'text/html').getElementById(feedback.id);
-      // ログインやフォームの期限が切れたときは、結果欄のない画面が届く。
       if (!result) throw new Error('確認結果を読み取れませんでした。');
       feedback.replaceWith(result);
       document
         .getElementById('setting-' + submitter.value)
         ?.setAttribute('aria-invalid', String(Boolean(result.querySelector('.error'))));
     } catch {
-      showRequestError(submitter);
+      if (submitter.isConnected) showRequestError(submitter);
     } finally {
       setSubmitterBusy(submitter, false);
     }

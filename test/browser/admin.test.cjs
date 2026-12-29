@@ -384,3 +384,61 @@ test('checks and system actions also work without JavaScript', async (t) => {
     ['verify-channel', 'reload-config']
   );
 });
+
+test('an expired session or form during a check shows the page that explains it', async (t) => {
+  const { page, origin, operations } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  await page.evaluate(() => {
+    globalThis.document.querySelector('#settings-form [name="_csrf"]').value = 'expired';
+  });
+  await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+  await page.getByText('フォームの有効期限が切れました').waitFor();
+  assert.equal(await page.locator('[data-request-error]').count(), 0);
+  assert.deepEqual(operations, []);
+
+  // 案内どおりに再読込すると、設定画面に戻って確認できる。
+  await page.reload();
+  await verify(page, 'countdown_channelid');
+
+  await page.route('**/admin/actions/verify-channel', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'text/html; charset=utf-8',
+      body: '<title>ログイン</title><header></header><main><h1>ログインが必要です</h1></main>',
+    })
+  );
+  await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+  await page.getByRole('heading', { name: 'ログインが必要です' }).waitFor();
+  assert.equal(page.url(), `${origin}/admin/settings`);
+});
+
+test('a check that finishes after leaving the page changes nothing', async (t) => {
+  const { page, origin } = await createSubject(t);
+  for (const finish of [
+    (route) => route.continue(),
+    (route) => route.abort('failed'),
+    (route) => route.fulfill({ status: 403, contentType: 'text/html', body: '<main></main>' }),
+  ]) {
+    await page.goto(`${origin}/admin/settings`);
+    let held;
+    const requested = new Promise((resolve) => {
+      held = resolve;
+    });
+    await page.route('**/admin/actions/verify-channel', held);
+    await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+    const route = await requested;
+    await page.locator('.primary-nav a[href="/admin"]').click();
+    await page.locator('.dashboard-content').waitFor();
+    const before = await page.locator('main').innerHTML();
+
+    const settled = Promise.race([
+      page.waitForEvent('requestfinished', (request) => request.url().includes('verify-channel')),
+      page.waitForEvent('requestfailed', (request) => request.url().includes('verify-channel')),
+    ]);
+    await finish(route);
+    await settled;
+    await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 50)));
+    assert.equal(await page.locator('main').innerHTML(), before);
+    await page.unroute('**/admin/actions/verify-channel');
+  }
+});

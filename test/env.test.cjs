@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
@@ -129,4 +129,20 @@ test('starts without a trusted proxy source and never stops on an invalid one', 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).value, expected);
   }
+});
+
+test('the container always starts in production mode', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'glineze-env-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(path.join(cwd, '.env'), 'NODE_ENV=development\n');
+  const command = JSON.parse(readFileSync('Dockerfile', 'utf8').match(/^CMD (.+)$/m)[1]);
+  assert.equal(command.pop(), 'dist/app.js');
+
+  const [file, ...args] = [...command, '-p', 'process.env.NODE_ENV'];
+  const result = spawnSync(file, args, {
+    cwd,
+    env: { PATH: globalThis.process.env.PATH, NODE_ENV: 'development' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.stdout.trim(), 'production', result.stderr);
 });

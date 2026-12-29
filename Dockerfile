@@ -10,7 +10,6 @@ RUN npm run build
 FROM node:26.15.0-bookworm
 
 WORKDIR /app
-ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=builder /app/dist ./dist
@@ -21,4 +20,5 @@ ARG SOURCE_COMMIT
 ENV SOURCE_COMMIT=${SOURCE_COMMIT}
 
 # npm を介すと停止の合図（SIGTERM）が Node.js に届かないことがあるため、直接起動する。
-CMD ["node", "--env-file-if-exists=.env", "dist/app.js"]
+# 実行環境や .env の NODE_ENV=development で、管理画面がログインなしで開くことのないよう固定する。
+CMD ["env", "NODE_ENV=production", "node", "--env-file-if-exists=.env", "dist/app.js"]
