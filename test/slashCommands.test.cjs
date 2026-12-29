@@ -313,6 +313,7 @@ test('reports the actual outcome of a manual place reminder', async (t) => {
 });
 
 test('reports the same version as the health endpoint', async () => {
+  assert.equal(getBuildInfo().version, require('../package.json').version);
   const context = createCommandContext();
   await versionCommand.execute(context);
   assert.deepEqual(context.replies, [`v${getBuildInfo().version}`]);

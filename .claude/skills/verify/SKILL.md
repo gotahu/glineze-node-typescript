@@ -11,7 +11,7 @@ description: Glinezeの変更が動くことを、テスト・型・Lintと、Di
 
 - このリポジトリの`.env`には本番のDiscordとNotionの認証情報が入っている。`npm run dev`と`npm start`は本番のボットでログインし、本番の設定データベースを読み書きする。利用者の明示の指示がない限り起動しない。
 - 動作の確認には、ダミーの環境変数で起動する`npm run preview`を使う。設定はメモリ上だけで保持し、外部には通信しない。
-- `npm test`も`.env`を読む（dotenvは既存の環境変数を上書きしない）。テストが設定していない値は`.env`の値になるため、テストの結果が手元の`.env`に左右されていないか、失敗時は確かめる。
+- `npm test`と`npm run preview`は`.env`を読まない。`.env`を読むのは`npm start`と`npm run dev`だけである。シェルで設定した環境変数はテストにも渡るため、失敗時は影響していないか確かめる。
 - Nodeのバージョンは、CI（`.github/workflows/ci.yml`）とDockerfileでそろえる。片方だけを更新しない。
 
 ## 手順

@@ -35,14 +35,14 @@ npm test
 
 ESLint関連の間接依存であるminimatchは、[11.0.1未満に影響するDoSの修正](https://github.com/advisories/GHSA-g3hv-75wg-m249)を取り込むため、`overrides`で11系を指定しています。ESLintとtypescript-eslintの依存指定が11系に対応したら、この指定を削除できます。
 
-`npm test`はビルド後にテストを実行します。本番起動には次のコマンドを使用してください。
+`npm test`はビルド後にテストを実行します。テストは`.env`を読み込まないため、必要な値がなければ失敗します。環境変数には[CIの設定](./.github/workflows/ci.yml)と同じダミーの値を使ってください。本番起動には次のコマンドを使用してください。
 
 ```sh
 npm run build
 npm start
 ```
 
-本番起動では、`.env`があれば読み込みます。Dockerなどで環境変数を外部から渡す場合は、`.env`がなくても起動できます。Dockerビルドに含めるのは、ソース、パッケージ定義、TypeScript設定だけです。
+本番起動では、`.env`があれば読み込みます。Dockerなどで環境変数を外部から渡す場合は、`.env`がなくても起動できます。Dockerビルドに渡すのは、ソース、パッケージ定義、TypeScript設定だけです。実行用のイメージには、ビルド結果と本番用の依存パッケージだけを入れます。
 
 ## 停止
 

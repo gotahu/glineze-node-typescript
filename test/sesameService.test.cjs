@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { createServer } = require('node:http');
 const test = require('node:test');
-const axios = require('axios');
 
 const { config } = require('../dist/config.js');
 const { SesameService } = require('../dist/services/sesame/sesameService.js');
@@ -59,9 +60,9 @@ test('stops the running integration and reports settings that became incomplete'
 
 test('keeps the whole API path with or without a trailing slash and sets a time limit', async (t) => {
   const requests = [];
-  t.mock.method(axios.default ?? axios, 'get', async (url, options) => {
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push([new globalThis.URL(url), options]);
-    return { status: 200, data: { histories: [], cursor: 0 } };
+    return globalThis.Response.json({ histories: [], cursor: 0 });
   });
 
   for (const suffix of ['', '/']) {
@@ -75,9 +76,59 @@ test('keeps the whole API path with or without a trailing slash and sets a time 
       'https://sesame.example/api/sesame2/device-uuid/history'
     );
     assert.equal(url.searchParams.get('a'), 'public-key');
+    assert.equal(options.headers['x-api-key'], 'api-key');
     assert.ok(options.signal instanceof globalThis.AbortSignal);
   }
   assert.equal(requests.length, 2);
+});
+
+test('reads the latest history over HTTP and reports why a request failed', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const respond = {
+    success: (res) =>
+      res.end(JSON.stringify({ histories: [{ type: 1, timeStamp: 1_000 }], cursor: 1 })),
+    rejected: (res) => {
+      res.statusCode = 403;
+      res.end('{}');
+    },
+    malformed: (res) => res.end('<html>'),
+    unexpected: (res) => res.end('{}'),
+    // 応答の途中で止まる。
+    stalled: (res) => res.write('{'),
+  };
+  let mode = 'success';
+  const server = createServer((_req, res) => respond[mode](res));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  configure({ sesame_app_api_url: `http://127.0.0.1:${server.address().port}/api` });
+  const timeout = globalThis.AbortSignal.timeout;
+  t.mock.method(globalThis.AbortSignal, 'timeout', (ms) => {
+    assert.equal(ms, 10_000);
+    return timeout.call(globalThis.AbortSignal, mode === 'stalled' ? 50 : ms);
+  });
+  const service = new SesameService();
+
+  assert.deepEqual(await service.getSesameDeviceStatus(), {
+    lockStatus: SesameLockStatus.Locked,
+    latestType: 1,
+    timestamp: new Date(1_000),
+  });
+  for (const [failure, reason] of [
+    ['rejected', /HTTP 403/],
+    ['malformed', /JSON/],
+    ['unexpected', /Invalid Sesame API response/],
+    ['stalled', /10秒以内に応答がありませんでした/],
+  ]) {
+    mode = failure;
+    errors.mock.resetCalls();
+    const { lockStatus } = await service.getSesameDeviceStatus();
+    assert.equal(lockStatus, SesameLockStatus.Error, failure);
+    assert.match(errors.mock.calls[0].arguments[0], reason);
+  }
 });
 
 test('/sesame shows the time in Japan and hides internal errors', async (t) => {

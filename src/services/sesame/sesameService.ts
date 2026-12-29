@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { config } from '../../config';
 import { env } from '../../env';
 import {
@@ -147,32 +146,25 @@ export class SesameService {
     logger.info('Sesame の履歴を取得します。');
 
     try {
-      const response = await axios.get(url.toString(), {
-        headers: {
-          'x-api-key': connection.apiKey,
-        },
-        // 応答がないまま、5分ごとの更新やコマンドが待ち続けないようにする。
+      const response = await fetch(url, {
+        headers: { 'x-api-key': connection.apiKey },
+        // 応答がないまま、5分ごとの更新やコマンドが待ち続けないようにする。本文の受信にも効く。
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-      if (response.status == 200) {
-        logger.debug(`Sesame API response: ${JSON.stringify(response.data)}`);
-
-        if (this.isSesameAPIResponse(response.data)) {
-          return response.data.histories;
-        } else {
-          throw new Error('Invalid Sesame API response');
-        }
-      }
-      return [];
+      const data: unknown = await response.json();
+      logger.debug(`Sesame API response: ${JSON.stringify(data)}`);
+      if (!this.isSesameAPIResponse(data)) throw new Error('Invalid Sesame API response');
+      return data.histories;
     } catch (error) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      const reason = axios.isCancel(error)
-        ? `${REQUEST_TIMEOUT_MS / 1_000}秒以内に応答がありませんでした`
-        : error instanceof Error
-          ? error.message
-          : String(error);
-      logger.error(`Sesame API Error: ${status ?? '応答なし'} - ${reason}`, { error });
+      const reason =
+        error instanceof Error && error.name === 'TimeoutError'
+          ? `${REQUEST_TIMEOUT_MS / 1_000}秒以内に応答がありませんでした`
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      logger.error(`Sesame API Error: ${reason}`, { error });
 
       return [];
     }
