@@ -12,11 +12,13 @@ globalThis.process.env.NOTION_AUTOMATION_ENABLED = 'false';
 globalThis.process.env.PORT = '0';
 
 const { ConfigEffectError, ConfigService } = require('../dist/config/service.js');
+const { logger } = require('../dist/utils/logger.js');
 const { ConfigStore } = require('../dist/config/store.js');
 const {
   AdminConsoleService,
   AdminOperationError,
 } = require('../dist/services/admin/adminConsoleService.js');
+const { PracticeTemplateService } = require('../dist/services/notion/practiceTemplateService.js');
 const { AdminLoginTokenService } = require('../dist/services/admin/adminLoginTokenService.js');
 const { WebServerService } = require('../dist/services/webapi/webServerService.js');
 
@@ -77,8 +79,14 @@ function createSubject(adminOverrides = {}) {
           },
         },
         practiceTemplateService: {
-          getStatus: () => ({ source: 'builtin', updated: false, message: '組み込み' }),
+          getStatus: () => ({
+            source: 'notion',
+            updated: false,
+            message: '読込済み',
+            pageId: '0123456789abcdef0123456789abcdef',
+          }),
           getTemplatePreview: () => 'preview {{dateLabel}}',
+          validateTemplate: (body) => new PracticeTemplateService({}).validateTemplate(body),
           reload: async () => ({ source: 'builtin', updated: true, message: '再読込済み' }),
           updateTemplate: async (body) => {
             templateUpdates.push(body);
@@ -474,9 +482,98 @@ test('shows every setting on one page and verifies Discord and Notion destinatio
   assert.equal(saved.headers.get('location'), '/admin/settings?result=saved');
   assert.deepEqual(updates, [
     ['countdown_title', '秋の演奏会'],
-    ['practice_remind_threadid', '234567890123456789'],
     ['sesame_enabled', 'true'],
   ]);
+});
+
+test('checks the template before saving and never copies the old body to a new page', async (t) => {
+  const { webServer, tokenService, updates, templateUpdates } = createSubject();
+  t.after(async () => webServer.stop());
+  if (!webServer.server.listening) await once(webServer.server, 'listening');
+  const origin = `http://127.0.0.1:${webServer.server.address().port}`;
+  const cookie = await authenticate(origin, tokenService);
+  const page = await globalThis.fetch(`${origin}/admin/settings`, { headers: { cookie } });
+  const csrf = extractCsrf(await page.text());
+  const save = (fields) =>
+    globalThis.fetch(`${origin}/admin/settings`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new globalThis.URLSearchParams({ _csrf: csrf, ...fields }),
+    });
+  const newPage = { practice_announcement_template_page_id: 'fedcba9876543210fedcba9876543210' };
+
+  const shownPage = { practice_template_page_id: '0123456789abcdef0123456789abcdef' };
+
+  const invalid = await save({
+    ...shownPage,
+    countdown_title: '別の題',
+    practice_template_body: '{{unknown}}',
+  });
+  assert.equal(invalid.status, 400);
+  const invalidHtml = await invalid.text();
+  assert.match(invalidHtml, /未対応のプレースホルダー/);
+  assert.match(invalidHtml, /value="別の題"/);
+  assert.match(invalidHtml, /{{unknown}}<\/textarea>/);
+
+  const conflicting = await save({
+    ...newPage,
+    ...shownPage,
+    practice_template_body: '編集後',
+  });
+  assert.equal(conflicting.status, 400);
+
+  // 別のタブが古いページから表示した本文は、再送信しても今のページに書き込まない。
+  const oldPage = 'fedcba9876543210fedcba9876543210';
+  const stale = await save({
+    practice_template_page_id: oldPage,
+    practice_template_body: '古いページの本文',
+  });
+  assert.equal(stale.status, 400);
+  const staleHtml = await stale.text();
+  assert.match(staleHtml, /テンプレートページが変更された/);
+  assert.match(staleHtml, /古いページの本文<\/textarea>/);
+  assert.match(staleHtml, new RegExp(`name="practice_template_page_id" value="${oldPage}"`));
+  assert.deepEqual(updates, []);
+
+  const moved = await save({
+    ...newPage,
+    ...shownPage,
+    practice_template_body: 'preview {{dateLabel}}',
+  });
+  assert.equal(moved.status, 303);
+  assert.deepEqual(updates, [Object.entries(newPage)[0]]);
+  assert.deepEqual(templateUpdates, []);
+});
+
+test('saves only the template body when no setting was sent', async (t) => {
+  const logs = t.mock.method(logger, 'info', async () => {});
+  const { webServer, tokenService, updates, templateUpdates } = createSubject();
+  t.after(async () => webServer.stop());
+  if (!webServer.server.listening) await once(webServer.server, 'listening');
+  const origin = `http://127.0.0.1:${webServer.server.address().port}`;
+  const cookie = await authenticate(origin, tokenService);
+  const page = await globalThis.fetch(`${origin}/admin/settings`, { headers: { cookie } });
+  const html = await page.text();
+
+  const saved = await globalThis.fetch(`${origin}/admin/settings`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' },
+    body: new globalThis.URLSearchParams({
+      _csrf: extractCsrf(html),
+      practice_template_page_id: html.match(/name="practice_template_page_id" value="([^"]+)"/)[1],
+      practice_template_body: '次回は {{dateLabel}}',
+    }),
+  });
+
+  assert.equal(saved.status, 303);
+  assert.deepEqual(updates, []);
+  assert.deepEqual(templateUpdates, ['次回は {{dateLabel}}']);
+  const [audit] = logs.mock.calls
+    .map(({ arguments: [message] }) => message)
+    .filter((message) => message.startsWith('管理画面から設定を保存しました'));
+  assert.match(audit, /保存しました: 練習連絡の本文（/);
 });
 
 test('escapes settings and never emits stored secrets into admin HTML', async (t) => {

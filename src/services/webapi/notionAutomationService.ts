@@ -1,12 +1,31 @@
 import { config } from '../../config';
 import { NotionAutomationWebhookEvent, Services } from '../../types/types';
 import { logger } from '../../utils/logger';
-import { areUUIDsEqual } from '../../utils/notionUtils';
+import { env, parseCommaSeparatedIds } from '../../env';
+import { getDatabaseParent, normalizeUUID } from '../../utils/notionUtils';
 import { handleDuplicateFormEntryRemoval } from '../notion/automation/FormAutomation';
 import { processShukinStatusChange } from '../notion/automation/ShukinAutomation';
 import { NotionWebhookSecurity } from './notionWebhookSecurity';
 
 export class UnsupportedNotionWebhookResourceError extends Error {}
+
+type AutomationHandler = (event: NotionAutomationWebhookEvent, services: Services) => Promise<void>;
+
+/**
+ * データベースごとの処理の対応表。ここにないデータベースのイベントでは何もしない。
+ * 重複の削除はページを消す処理なので、明示的に登録したデータベースだけを対象にする。
+ */
+function createAutomationHandlers(): Map<string, AutomationHandler> {
+  const handlers = new Map<string, AutomationHandler>();
+  for (const id of parseCommaSeparatedIds(env.NOTION_AUTOMATION_FORM_DATABASE_IDS ?? '')) {
+    handlers.set(normalizeUUID(id), handleDuplicateFormEntryRemoval);
+  }
+
+  // 後から登録し、フォームとして誤って指定されていても集金DBのページは消さない。
+  const shukinDatabaseId = config.getOptional('shukin_databaseid');
+  if (shukinDatabaseId) handlers.set(normalizeUUID(shukinDatabaseId), processShukinStatusChange);
+  return handlers;
+}
 
 export class NotionAutomationService {
   constructor(
@@ -18,28 +37,29 @@ export class NotionAutomationService {
     logger.info('Notion Automation: Webhook event received');
 
     const page = await this.services.notion.client.pages.retrieve({ page_id: event.data.id });
-    if (!('parent' in page) || page.parent.type !== 'database_id') {
+    const parent = 'parent' in page ? getDatabaseParent(page) : undefined;
+    if (!('parent' in page) || !parent) {
       throw new UnsupportedNotionWebhookResourceError(
         'Notion automation event did not resolve to a database page'
       );
     }
-    if (!this.webhookSecurity.isAllowedDatabase(page.parent.database_id)) {
+    if (!this.webhookSecurity.isAllowedDatabase(parent.databaseId)) {
       throw new UnsupportedNotionWebhookResourceError(
         'Notion automation event resolved outside the configured database allowlist'
       );
     }
 
-    const authoritativeDatabaseId = page.parent.database_id;
     const authoritativeEvent: NotionAutomationWebhookEvent = { ...event, data: page };
 
     logger.info('Notion Automation: Database event received');
 
-    const shukinDatabaseId = config.getConfig('shukin_databaseid');
-
-    if (areUUIDsEqual(authoritativeDatabaseId, shukinDatabaseId)) {
-      await processShukinStatusChange(authoritativeEvent, this.services);
-    } else {
-      await handleDuplicateFormEntryRemoval(authoritativeEvent, this.services);
+    const handler = createAutomationHandlers().get(normalizeUUID(parent.databaseId));
+    if (!handler) {
+      logger.info(
+        `Notion Automation: データベース ${parent.databaseId} に対応する処理がないため、何もしません`
+      );
+      return;
     }
+    await handler(authoritativeEvent, this.services);
   }
 }

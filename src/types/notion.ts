@@ -19,10 +19,16 @@ export type Practice = {
   time: string;
   place: string;
   content: string;
-  announceText: string;
   id: string;
   url: string;
 };
+
+/** 連絡文の生成結果。1件の失敗でほかの練習の連絡を止めないよう、失敗も値として持つ。 */
+export type PracticeAnnouncement = Practice &
+  (
+    | { announceText: string; announceError?: undefined }
+    | { announceText?: undefined; announceError: Error }
+  );
 
 export type GlanzeMember = {
   name: string;
@@ -58,6 +64,8 @@ export function isNotionAutomationWebhookEvent(obj: unknown): obj is NotionAutom
     typeof sourceRecord.event_id === 'string' &&
     typeof sourceRecord.attempt === 'number' &&
     typeof candidate.data === 'object' &&
-    candidate.data !== null
+    candidate.data !== null &&
+    typeof (candidate.data as Record<string, unknown>).id === 'string' &&
+    (candidate.data as Record<string, unknown>).id !== ''
   );
 }

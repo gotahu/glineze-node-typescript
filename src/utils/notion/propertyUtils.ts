@@ -2,19 +2,26 @@ import { Client } from '@notionhq/client';
 import { PageObjectResponse } from '@notionhq/client/build/src/api-endpoints';
 import { logger } from '../logger';
 import { NotFoundPropertyError } from './errors';
+import { resolveParentDataSourceId } from './parentUtils';
 import { StatusPropertyType } from './types';
 
-// ステータスIDとグループ名のキャッシュ
-interface StatusCache {
-  // データベースID + プロパティキー -> ステータスオプションマップ
-  databaseStatusOptions: Map<string, Map<string, StatusPropertyType>>;
+/** プロパティ名 -> 選択肢のID -> グループ名 */
+type StatusGroups = Map<string, Map<string, StatusPropertyType>>;
+
+/** データソースIDごとの、すべてのステータスの選択肢。 */
+const statusGroupsByDataSource = new Map<string, StatusGroups>();
+
+/** 利用者が設定を再読込したときに、覚えたステータスの選択肢を捨てる。 */
+export function clearStatusPropertyCache(): void {
+  statusGroupsByDataSource.clear();
 }
 
-const statusCache: StatusCache = {
-  databaseStatusOptions: new Map(),
-};
-
-export function getStringPropertyValue(page: PageObjectResponse, key: string): string | undefined {
+/** 値が空なら undefined を返す。空が正常な項目では quiet を指定し、ログを出さない。 */
+export function getStringPropertyValue(
+  page: PageObjectResponse,
+  key: string,
+  { quiet = false }: { quiet?: boolean } = {}
+): string | undefined {
   const property = page.properties[key];
 
   if (property) {
@@ -46,10 +53,29 @@ export function getStringPropertyValue(page: PageObjectResponse, key: string): s
     throw new NotFoundPropertyError(`プロパティ ${key} が見つかりません`);
   }
 
-  logger.info(`プロパティ ${key} は見つかりましたが、その値が存在しないか空になっています`, {
-    debug: true,
-  });
+  if (!quiet) {
+    logger.info(`プロパティ ${key} は見つかりましたが、その値が存在しないか空になっています`, {
+      debug: true,
+    });
+  }
   return undefined;
+}
+
+async function retrieveStatusGroups(client: Client, dataSourceId: string): Promise<StatusGroups> {
+  const dataSource = await client.dataSources.retrieve({ data_source_id: dataSourceId });
+  const statusGroups: StatusGroups = new Map();
+  for (const [key, property] of Object.entries(dataSource.properties)) {
+    if (property.type !== 'status') continue;
+    const options = new Map<string, StatusPropertyType>();
+    for (const group of property.status.groups) {
+      for (const optionId of group.option_ids) {
+        options.set(optionId, group.name as StatusPropertyType);
+      }
+    }
+    statusGroups.set(key, options);
+  }
+  statusGroupsByDataSource.set(dataSourceId, statusGroups);
+  return statusGroups;
 }
 
 export async function getStatusPropertyGroup(
@@ -57,49 +83,21 @@ export async function getStatusPropertyGroup(
   page: PageObjectResponse,
   propertyKey: string
 ): Promise<StatusPropertyType> {
-  if (page.parent.type === 'data_source_id') {
-    let statusId: string | undefined;
-    for (const [key, property] of Object.entries(page.properties)) {
-      if (property.type === 'status' && property.status && key === propertyKey) {
-        statusId = property.status.id;
-      }
-    }
-
-    if (!statusId) {
-      throw new Error(`ステータスプロパティ ${propertyKey} が見つかりません`);
-    }
-
-    const databaseId = page.parent.data_source_id;
-    const cacheKey = `${databaseId}_${propertyKey}`;
-
-    if (!statusCache.databaseStatusOptions.has(cacheKey)) {
-      logger.info(`ステータスオプションをキャッシュに保存: ${cacheKey}`, { debug: true });
-      const database = await client.dataSources.retrieve({ data_source_id: databaseId });
-      const optionsMap = new Map<string, StatusPropertyType>();
-
-      for (const [key, property] of Object.entries(database.properties)) {
-        if (property.type === 'status' && property.status && key === propertyKey) {
-          const groups = property.status.groups;
-          for (const group of groups) {
-            for (const optionId of group.option_ids) {
-              optionsMap.set(optionId, group.name as StatusPropertyType);
-            }
-          }
-        }
-      }
-      statusCache.databaseStatusOptions.set(cacheKey, optionsMap);
-    }
-
-    const optionsMap = statusCache.databaseStatusOptions.get(cacheKey);
-    const groupName = optionsMap?.get(statusId);
-
-    if (!groupName) {
-      throw new Error(`ステータスプロパティ ${propertyKey} のグループが見つかりません`);
-    }
-
-    return groupName;
+  const dataSourceId = await resolveParentDataSourceId(client, page);
+  const property = page.properties[propertyKey];
+  if (property?.type !== 'status' || !property.status) {
+    throw new Error(`ステータスプロパティ ${propertyKey} が見つかりません`);
   }
-  throw new Error('ページの親がデータベースではありません');
+
+  const statusId = property.status.id;
+  // 覚えていない選択肢は、後から Notion で追加された可能性があるため、一度だけ取得し直す。
+  const groupName =
+    statusGroupsByDataSource.get(dataSourceId)?.get(propertyKey)?.get(statusId) ??
+    (await retrieveStatusGroups(client, dataSourceId)).get(propertyKey)?.get(statusId);
+  if (!groupName) {
+    throw new Error(`ステータスプロパティ ${propertyKey} のグループが見つかりません`);
+  }
+  return groupName;
 }
 
 export function getPageTitle(page: PageObjectResponse): string {

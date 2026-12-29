@@ -83,7 +83,7 @@ export class CronService {
     try {
       await configService.refresh();
     } catch (error) {
-      logger.error(`Config sync failed: ${error}`);
+      logger.error(`Config sync failed: ${error}`, { error });
     }
   }
 
@@ -110,7 +110,7 @@ export class CronService {
     try {
       await reminderService.dispatchDue(this.services.discord.client);
     } catch (error) {
-      logger.error(`Reminder scheduler failed: ${error}`);
+      logger.error(`Reminder scheduler failed: ${error}`, { error });
     } finally {
       this.reminderSchedulerRunning = false;
     }
@@ -141,7 +141,7 @@ export class CronService {
     try {
       await synchronizeAllMembersRole(this.services.discord.client);
     } catch (error) {
-      logger.error(`All-members role scheduler failed: ${error}`);
+      logger.error(`All-members role scheduler failed: ${error}`, { error });
     } finally {
       this.allMembersRoleSchedulerRunning = false;
     }
@@ -212,7 +212,7 @@ export class CronService {
       logger.debug(`Device status: ${JSON.stringify(deviceStatus, null, 2)}`);
       await sesameDiscordService.updateSesameStatusAllVoiceChannels(deviceStatus);
     } catch (error) {
-      logger.error(`onSesameScheduler: Error updating Sesame status: ${error}`);
+      logger.error(`onSesameScheduler: Error updating Sesame status: ${error}`, { error });
     }
   }
 
@@ -257,7 +257,7 @@ export class CronService {
       logger.info('Updating countdown (manual or scheduled)');
       updateBotProfile(discord);
     } catch (error) {
-      logger.error(`runCountdownScheduler: Error updating countdown: ${error}`);
+      logger.error(`runCountdownScheduler: Error updating countdown: ${error}`, { error });
     }
   }
 
@@ -275,7 +275,7 @@ export class CronService {
       });
       await sendCountdownMessage(this.services);
     } catch (error) {
-      logger.error(`runSendCountdownMessage: Error sending countdown message: ${error}`);
+      logger.error(`runSendCountdownMessage: Error sending countdown message: ${error}`, { error });
     }
   }
 
@@ -309,7 +309,7 @@ export class CronService {
 
       logger.info('練習連絡送信の定期実行を終了しました。', { debug: true });
     } catch (error) {
-      logger.error(`onNotifyPractice: Error notify practice: ${error}`);
+      logger.error(`onNotifyPractice: Error notify practice: ${error}`, { error });
     }
   }
 
@@ -340,7 +340,7 @@ export class CronService {
       // 1日後の練習を通知する
       await remindPracticesToChannel(this.services, threadId);
     } catch (error) {
-      logger.error(`onRemindBashotori: Error remind Bashotori: ${error}`);
+      logger.error(`onRemindBashotori: Error remind Bashotori: ${error}`, { error });
     }
   }
 }

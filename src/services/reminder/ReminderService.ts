@@ -2,7 +2,13 @@ import { TZDate } from '@date-fns/tz';
 import { Client as NotionClient } from '@notionhq/client';
 import { Client as DiscordClient, Guild, GuildBasedChannel } from 'discord.js';
 import { logger } from '../../utils/logger';
-import { CreateReminderInput, Reminder, ReminderRepository } from './ReminderRepository';
+import { BoundedSet } from '../../utils/boundedSet';
+import {
+  CreateReminderInput,
+  MAX_PENDING_PER_CREATOR,
+  Reminder,
+  ReminderRepository,
+} from './ReminderRepository';
 
 const JST = 'Asia/Tokyo';
 const MAX_FUTURE_MS = 365 * 24 * 60 * 60 * 1000;
@@ -11,10 +17,12 @@ const MAX_RECORD_RETRY_DELAY_MS = 60 * 60_000;
 const MAX_RECORD_RETRIES_PER_TICK = 5;
 const RECORD_GIVE_UP_MS = 24 * 60 * 60_000;
 /**
- * 送信済みであることを覚えておく時間。予定から30分を過ぎた予定は再送されないため、
- * それより長ければ、記録をあきらめた場合や検索結果の反映が遅れた場合も二重送信にならない。
+ * 記録を終えてから、送信済みであることを覚えておく時間。
+ * 記録の直後は検索結果に古い状態で現れることがあり、忘れると送信済みの記録を上書きしてしまう。
+ * 予定から30分を過ぎた予定は再送されないため、それより長ければ二重送信にもならない。
  */
 const DELIVERY_RETENTION_MS = 60 * 60_000;
+const MAX_REPORTED_FAILURES = 1_000;
 
 /** 送信は済んだが、Notion に記録できていない内容。本文などは持たない。 */
 type UnrecordedDelivery = {
@@ -25,8 +33,11 @@ type UnrecordedDelivery = {
   nextRecordAt: Date;
 };
 
-/** Discord への送信が完了したリマインダー。記録済み、または記録をあきらめたら unrecorded を消す。 */
-type Delivery = { sentAt: Date; unrecorded?: UnrecordedDelivery };
+/**
+ * Discord への送信が完了したリマインダー。
+ * 記録済み、または記録をあきらめたら、unrecorded を消して recordedAt にその時刻を入れる。
+ */
+type Delivery = { sentAt: Date; recordedAt?: Date; unrecorded?: UnrecordedDelivery };
 
 /** ページの削除や項目の不一致など、待っても成功しない Notion のエラー。 */
 function isPermanentRecordError(error: unknown): boolean {
@@ -77,7 +88,7 @@ export class ReminderService {
   public readonly repository: ReminderRepository;
   /** 二重送信を防ぐための送信済みの控え。プロセス内だけで保持し、再起動すると失われる。 */
   private readonly deliveries = new Map<string, Delivery>();
-  private readonly reportedFailures = new Set<string>();
+  private readonly reportedFailures = new BoundedSet<string>(MAX_REPORTED_FAILURES);
 
   constructor(client: NotionClient, databaseId: string) {
     this.repository = new ReminderRepository(client, databaseId);
@@ -92,7 +103,8 @@ export class ReminderService {
   }
 
   public async canCreate(creatorId: string): Promise<boolean> {
-    return (await this.repository.listPendingByCreator(creatorId, 20)).length < 20;
+    const reminders = await this.repository.listPendingByCreator(creatorId);
+    return reminders.length < MAX_PENDING_PER_CREATOR;
   }
 
   public cancel(pageId: string, creatorId: string): Promise<boolean> {
@@ -202,12 +214,14 @@ export class ReminderService {
     try {
       await this.repository.markSent({ pageId, attempts }, messageId, delivery.sentAt, warning);
       delivery.unrecorded = undefined;
+      delivery.recordedAt = now;
     } catch (error) {
       if (
         isPermanentRecordError(error) ||
         now.getTime() - delivery.sentAt.getTime() >= RECORD_GIVE_UP_MS
       ) {
         delivery.unrecorded = undefined;
+        delivery.recordedAt = now;
         logger.error(
           `リマインダー ${pageId} は送信済みですが、記録をあきらめました。Notion の状態を確認してください（メッセージID: ${messageId}）`,
           { error }
@@ -235,8 +249,8 @@ export class ReminderService {
       .slice(0, MAX_RECORD_RETRIES_PER_TICK);
     for (const { pageId } of due) await this.recordDelivery(pageId, now);
 
-    for (const [pageId, { sentAt, unrecorded }] of this.deliveries) {
-      if (!unrecorded && now.getTime() - sentAt.getTime() > DELIVERY_RETENTION_MS) {
+    for (const [pageId, { recordedAt }] of this.deliveries) {
+      if (recordedAt && now.getTime() - recordedAt.getTime() > DELIVERY_RETENTION_MS) {
         this.deliveries.delete(pageId);
       }
     }
@@ -257,8 +271,7 @@ export class ReminderService {
       this.reportedFailures.delete(key);
       return true;
     } catch (error) {
-      if (!this.reportedFailures.has(key)) {
-        this.reportedFailures.add(key);
+      if (this.reportedFailures.add(key)) {
         logger.error(`リマインダー ${reminder.pageId}: ${failureMessage}`, { error });
       }
       return false;

@@ -154,8 +154,10 @@ test('logs and contains an asynchronous practice notification failure', async (t
   patch(t, practiceFunctions, 'notifyPractice', async () => {
     throw failure;
   });
-  patch(t, logger, 'error', async (message) => {
+  const metadata = [];
+  patch(t, logger, 'error', async (message, details) => {
     errors.push(message);
+    metadata.push(details);
   });
   const cron = new CronService({ discord: {} });
 
@@ -163,6 +165,7 @@ test('logs and contains an asynchronous practice notification failure', async (t
 
   assert.equal(errors.length, 1);
   assert.match(errors[0], /Error notify practice: Error: practice notification failed/);
+  assert.deepEqual(metadata, [{ error: failure }], 'the stack and cause are logged');
 });
 
 test('waits for the Sesame update and contains its failures', async (t) => {

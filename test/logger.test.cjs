@@ -92,7 +92,9 @@ test('never prints credentials carried by errors or metadata', () => {
     });
     error.cause = { headers: { Authorization: 'leak-cause' }, detail: 'visible detail' };
     logger.error('discord-token-value rejected', { error, response: new Response(), token: 'leak-key' });
-    logger.info('nested', { request: { cookie: 'leak-cookie', path: '/visible' } });
+    logger.info('nested', {
+      request: { cookie: 'leak-cookie', 'x-notion-signature': 'leak-signature', path: '/visible' },
+    });
   `);
   const output = stdout + stderr;
 

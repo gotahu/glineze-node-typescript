@@ -10,7 +10,7 @@ import {
 
 import { Services } from '../../types/types';
 import { logger } from '../../utils/logger';
-import { isGuildAdmin } from './authorization';
+import { checkGuildAdmin } from './authorization';
 
 export async function handleReactionAdd(
   reaction: MessageReaction | PartialMessageReaction,
@@ -52,8 +52,11 @@ async function deleteBotMessage(message: Message, userId: string): Promise<void>
   if (message.author.id !== message.client.user.id) return;
 
   try {
-    if (!message.guild || !(await isGuildAdmin(message.guild, userId))) {
-      logger.info(`管理ロールがないため、メッセージ ${message.id} の削除を無視しました`);
+    const check = message.guild ? await checkGuildAdmin(message.guild, userId) : 'not-admin';
+    if (check !== 'admin') {
+      const reason =
+        check === 'unavailable' ? '管理ロールを確認できなかったため' : '管理ロールがないため';
+      logger.info(`${reason}、メッセージ ${message.id} の削除を無視しました`);
       return;
     }
     await message.delete();

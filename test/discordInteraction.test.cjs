@@ -1,14 +1,24 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { ChannelType } = require('discord.js');
+const { ChannelType, DiscordAPIError, RESTJSONErrorCodes } = require('discord.js');
 const { handleReactionAdd } = require('../dist/services/discord/discordInteraction.js');
 const { logger } = require('../dist/utils/logger.js');
 
 const services = { discord: { incrementReactionCount() {}, recordEmojiUsage() {} } };
 const user = { id: 'member-id', tag: 'member', bot: false };
 
-function createReaction({ roles, authorId = 'bot-id', emoji = '🗑️', overrides = {} }) {
+const apiError = (code, status) =>
+  new DiscordAPIError({ code, message: 'failed' }, code, status, 'GET', '/members', {});
+const unknownMember = apiError(RESTJSONErrorCodes.UnknownMember, 404);
+
+function createReaction({
+  roles,
+  authorId = 'bot-id',
+  emoji = '🗑️',
+  overrides = {},
+  fetchError = roles ? undefined : unknownMember,
+}) {
   const deleted = [];
   const message = {
     id: 'message-id',
@@ -22,7 +32,7 @@ function createReaction({ roles, authorId = 'bot-id', emoji = '🗑️', overrid
       members: {
         fetch: async (id) => {
           assert.equal(id, 'member-id');
-          if (!roles) throw new Error('Unknown Member');
+          if (fetchError) throw fetchError;
           return { roles: { cache: new Map(roles.map((name) => [name, { name }])) } };
         },
       },
@@ -53,6 +63,23 @@ test('never deletes messages from other authors or for other emojis', async () =
     await handleReactionAdd(reaction, user, services);
     assert.deepEqual(deleted, []);
   }
+});
+
+test('distinguishes a Discord failure from missing permission without deleting', async (t) => {
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const infos = t.mock.method(logger, 'info', async () => {});
+  const lastInfo = () => infos.mock.calls.at(-1).arguments[0];
+
+  const absent = createReaction({});
+  await handleReactionAdd(absent.reaction, user, services);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.match(lastInfo(), /管理ロールがないため/);
+
+  const outage = createReaction({ fetchError: apiError(0, 500) });
+  await handleReactionAdd(outage.reaction, user, services);
+  assert.deepEqual([...absent.deleted, ...outage.deleted], []);
+  assert.equal(errors.mock.callCount(), 1);
+  assert.match(lastInfo(), /確認できなかったため/);
 });
 
 test('contains failures to fetch or delete the reacted message', async (t) => {

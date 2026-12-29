@@ -121,7 +121,7 @@ async function forceSendCountdownMessage(services: Services): Promise<void> {
   );
 
   const channelId =
-    config.getConfig('countdown_channelid') ?? config.getConfig('discord_general_channelid');
+    config.getOptional('countdown_channelid') ?? config.getConfig('discord_general_channelid');
 
   await discord.sendStringsToChannel([message], channelId);
   logger.info('カウントダウンメッセージを送信しました');

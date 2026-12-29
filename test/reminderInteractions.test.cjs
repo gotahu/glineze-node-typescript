@@ -123,3 +123,22 @@ test('restores the draft without a second reply when the click cannot be acknowl
   assert.equal(created.length, 1);
   assert.match(retried.calls.at(-1)[1].content, /登録しました/);
 });
+
+test('shows and offers to cancel all 20 reminders within the Discord message limit', async () => {
+  const reminders = Array.from({ length: 20 }, (_, index) => ({
+    pageId: `page-${index}`,
+    name: '予定',
+    message: 'あ'.repeat(500),
+    scheduledAt: new Date('2026-08-10T01:00:00.000Z'),
+  }));
+  const { interaction, calls } = createClick('remind:list');
+
+  await handleReminderButton(interaction, {
+    notion: { reminderService: { list: async () => reminders } },
+  });
+
+  const { content, components } = calls.at(-1)[1];
+  assert.match(content, /\n20\. /);
+  assert.ok(content.length <= 2_000, `${content.length} characters`);
+  assert.equal(components[0].components[0].options.length, 20);
+});

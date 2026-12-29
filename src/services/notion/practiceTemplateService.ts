@@ -5,6 +5,7 @@ import { format } from 'date-fns';
 import { ja } from 'date-fns/locale';
 import { config } from '../../config';
 import {
+  areUUIDsEqual,
   getPageTitle,
   getRelationPropertyValue,
   getStringPropertyValue,
@@ -66,6 +67,16 @@ export type PracticeTemplateReloadResult = {
   pageId?: string;
 };
 
+/** 本文を表示した後に、書き込み先のテンプレートページが変わった。 */
+export class PracticeTemplatePageChangedError extends Error {
+  constructor() {
+    super(
+      '本文を表示した後にテンプレートページが変更されたため、上書きを防ぐために保存を中止しました。編集した本文を控えてから画面を開き直し、現在の本文を確認して編集してください。'
+    );
+    this.name = 'PracticeTemplatePageChangedError';
+  }
+}
+
 type PracticeTemplateCodeBlock = {
   id: string;
   content: string;
@@ -111,7 +122,7 @@ export class PracticeTemplateService {
   }
 
   private async loadTemplate(): Promise<PracticeTemplateReloadResult> {
-    const pageId = config.getAllConfigs().get(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY)?.trim();
+    const pageId = this.getConfiguredPageId();
 
     if (!pageId) {
       this.template = DEFAULT_PRACTICE_ANNOUNCEMENT_TEMPLATE;
@@ -155,12 +166,22 @@ export class PracticeTemplateService {
     }
   }
 
-  public async updateTemplate(template: string): Promise<PracticeTemplateReloadResult> {
+  /**
+   * @param options.expectedPageId 編集した本文の表示元のページ。設定中のページと、読込済みの
+   *   本文のページの両方がこれと一致しなければ、別のページの本文を失わないよう書き込まない。
+   */
+  public async updateTemplate(
+    template: string,
+    { expectedPageId }: { expectedPageId: string }
+  ): Promise<PracticeTemplateReloadResult> {
     this.validateTemplate(template);
-    const pageId = config.getAllConfigs().get(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY)?.trim();
+    const pageId = this.getConfiguredPageId();
     if (!pageId) throw new Error('練習連絡テンプレートページが設定されていません');
+    if (!this.isCurrentPage(expectedPageId)) throw new PracticeTemplatePageChangedError();
 
     const block = await this.retrieveSingleCodeBlock(pageId);
+    // 取得を待つあいだに、ほかの保存や再読込でページが変わることがある。
+    if (!this.isCurrentPage(expectedPageId)) throw new PracticeTemplatePageChangedError();
     const chunks = template.match(/[\s\S]{1,2000}/g) ?? [];
     await this.client.blocks.update({
       block_id: block.id,
@@ -172,9 +193,8 @@ export class PracticeTemplateService {
       },
     });
 
-    this.template = template;
-    this.source = 'notion';
-    this.templatePageId = pageId;
+    // 書き込みを待つあいだにページが変わっていれば、新しいページの本文を残す。
+    if (this.isCurrentPage(expectedPageId)) this.template = template;
     const result = {
       source: 'notion' as const,
       updated: true,
@@ -183,6 +203,17 @@ export class PracticeTemplateService {
     };
     logger.info(result.message);
     return result;
+  }
+
+  private getConfiguredPageId(): string | undefined {
+    return config.getAllConfigs().get(PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY)?.trim();
+  }
+
+  /** 設定中のページと、読込済みの本文のページが、どちらも指定したページか。 */
+  private isCurrentPage(pageId: string): boolean {
+    return [this.getConfiguredPageId(), this.templatePageId].every(
+      (current) => current !== undefined && areUUIDsEqual(current, pageId)
+    );
   }
 
   public async renderPractice(
@@ -257,7 +288,8 @@ export class PracticeTemplateService {
     );
   }
 
-  private validateTemplate(template: string): void {
+  /** 保存や利用ができない本文なら、理由を示す例外を投げる。 */
+  public validateTemplate(template: string): void {
     if (!template.trim()) throw new Error('コードブロックが空です');
     if (template.length > MAX_TEMPLATE_LENGTH) {
       throw new Error(`テンプレートが ${MAX_TEMPLATE_LENGTH} 文字を超えています`);

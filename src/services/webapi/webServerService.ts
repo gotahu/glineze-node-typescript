@@ -179,7 +179,7 @@ export class WebServerService {
           }
 
           if (reservedEventId) notionWebhookSecurity.releaseEvent(reservedEventId);
-          logger.error(`Error in API endpoint: ${error}`);
+          logger.error(`Error in API endpoint: ${error}`, { error });
           res.status(500).json({ error: 'internal_error' });
         }
       });

@@ -18,12 +18,11 @@ jobs:
     name: Lint, typecheck, and test
     runs-on: ubuntu-latest
     # Repository policy only permits selected actions, so keep this job action-free.
-    container: node:24.19.0-bookworm
+    container: node:26.15.0-bookworm
     timeout-minutes: 15
     env:
       NODE_ENV: test
       DISCORD_BOT_TOKEN: test-only-token
-      DISCORD_RELAY_WEBHOOK: https://example.com/webhook
       NOTION_TOKEN: test-only-notion-token
       NOTION_CONFIGURATION_DATABASEID: test-database-id
       SESAME_ENABLED: 'false'

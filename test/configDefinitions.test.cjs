@@ -14,6 +14,8 @@ const {
 } = require('../dist/config/service.js');
 const { ConfigStore } = require('../dist/config/store.js');
 
+const existingPages = () => new Map(Object.keys(CONFIG_DEFINITIONS).map((key) => [key, {}]));
+
 test('defines every configuration key currently consumed by the application', () => {
   const expected = [
     'bashotori_remind_threadid',
@@ -92,7 +94,7 @@ test('validates all updates before writing and runs only relevant effects', asyn
   const updates = [];
   const effects = [];
   const repository = {
-    pages: new Map(),
+    pages: existingPages(),
     load: async () => ({ values: new Map(), pages: new Map() }),
     update: async (key, value) => updates.push([key, value]),
   };
@@ -124,7 +126,7 @@ test('reloads persistent state after a partial multi-update failure', async () =
   let writes = 0;
   let loads = 0;
   const repository = {
-    pages: new Map(),
+    pages: existingPages(),
     load: async () => {
       loads++;
       return { values: new Map([['countdown_title', 'Notion上の値']]), pages: new Map() };
@@ -150,7 +152,7 @@ test('reports effect failures separately after persisting settings and runs rema
   const updates = [];
   const effects = [];
   const repository = {
-    pages: new Map(),
+    pages: existingPages(),
     load: async () => ({ values: new Map(), pages: new Map() }),
     update: async (key, value) => updates.push([key, value]),
   };
@@ -183,7 +185,7 @@ test('refreshes changed shared settings and applies each relevant effect once', 
   store.values.set('countdown_date', '2028-02-29');
   store.values.set('sesame_enabled', 'false');
   const repository = {
-    pages: new Map(),
+    pages: existingPages(),
     load: async () => ({
       values: new Map([
         ['countdown_title', '新しい演奏会'],

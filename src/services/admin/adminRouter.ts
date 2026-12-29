@@ -16,7 +16,12 @@ import {
 import { logger } from '../../utils/logger';
 import { createLoginRateLimitKey } from '../webapi/clientAddress';
 import { ADMIN_CLIENT_JS } from './adminClient';
-import { AdminConsoleService, AdminOperationError } from './adminConsoleService';
+import {
+  AdminConsoleService,
+  AdminOperationError,
+  AdminTemplateSaveError,
+  PracticeTemplateSubmission,
+} from './adminConsoleService';
 import { AdminLoginLinkService } from './adminLoginLinkService';
 import { AdminLoginTokenService } from './adminLoginTokenService';
 import { ADMIN_STYLES } from './adminStyles';
@@ -52,6 +57,7 @@ const CATEGORY_TITLES: Record<ConfigCategory, string> = {
   sesame: 'Sesame 設定',
 };
 const PRACTICE_TEMPLATE_BODY_FIELD = 'practice_template_body';
+const PRACTICE_TEMPLATE_PAGE_ID_FIELD = 'practice_template_page_id';
 
 export function createAdminRouter(options: AdminRouterOptions): Router {
   const router = Router();
@@ -203,28 +209,23 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
 
   router.post('/settings', async (req, res) => {
     const input = bodyWithoutCsrf(req.body);
-    const practiceTemplateBody = input[PRACTICE_TEMPLATE_BODY_FIELD];
+    const body = input[PRACTICE_TEMPLATE_BODY_FIELD];
+    const pageId = input[PRACTICE_TEMPLATE_PAGE_ID_FIELD];
     delete input[PRACTICE_TEMPLATE_BODY_FIELD];
+    delete input[PRACTICE_TEMPLATE_PAGE_ID_FIELD];
+    const practiceTemplate = typeof body === 'string' ? { body, pageId } : undefined;
     try {
-      await options.consoleService.updateAllSettings(input);
-      if (typeof practiceTemplateBody === 'string') {
-        await options.consoleService.updatePracticeTemplate(practiceTemplateBody);
-      }
+      const updatedKeys = await options.consoleService.updateAllSettings(input, practiceTemplate);
       logger.info(
-        `管理画面から設定を一括更新しました: ${Object.keys(input).join(', ')}（actor: notion-admin-session）`
+        `管理画面から設定を保存しました: ${updatedKeys.join(', ') || '設定の変更なし'}（actor: notion-admin-session）`
       );
       res.redirect(303, '/admin/settings?result=saved');
     } catch (error) {
-      const status =
-        error instanceof ConfigValidationError || error instanceof AdminOperationError ? 400 : 503;
+      const status = settingsErrorStatus(error);
       renderAllSettingsPage(req, res, options.consoleService, status, safeAdminError(error), {
         fieldErrors: error instanceof ConfigValidationError ? { [error.key]: error.message } : {},
-        submittedInput: {
-          ...input,
-          ...(typeof practiceTemplateBody === 'string'
-            ? { [PRACTICE_TEMPLATE_BODY_FIELD]: practiceTemplateBody }
-            : {}),
-        },
+        submittedInput: input,
+        submittedPracticeTemplate: practiceTemplate,
       });
     }
   });
@@ -269,14 +270,13 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     }
     const input = bodyWithoutCsrf(req.body);
     try {
-      await options.consoleService.updateSettings(category, input);
+      const updatedKeys = await options.consoleService.updateSettings(category, input);
       logger.info(
-        `管理画面から設定を更新しました: ${Object.keys(input).join(', ')}（actor: notion-admin-session）`
+        `管理画面から設定を保存しました: ${updatedKeys.join(', ') || '設定の変更なし'}（actor: notion-admin-session）`
       );
       res.redirect(303, `/admin/settings?result=saved#${category}`);
     } catch (error) {
-      const status =
-        error instanceof ConfigValidationError || error instanceof AdminOperationError ? 400 : 503;
+      const status = settingsErrorStatus(error);
       renderAllSettingsPage(req, res, options.consoleService, status, safeAdminError(error), {
         category,
         fieldErrors: error instanceof ConfigValidationError ? { [error.key]: error.message } : {},
@@ -413,7 +413,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
   router.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
     void _next;
     const status = isCsrfError(error) ? 403 : getHttpStatus(error) === 413 ? 413 : 503;
-    logger.error(`管理画面の操作に失敗しました: ${safeAdminError(error)}`);
+    logger.error(`管理画面の操作に失敗しました: ${safeAdminError(error)}`, { error });
     if (!res.headersSent) {
       res
         .status(status)
@@ -442,6 +442,7 @@ type SettingsPageState = {
   category?: ConfigCategory;
   fieldErrors?: Readonly<Record<string, string>>;
   submittedInput?: Readonly<Record<string, string>>;
+  submittedPracticeTemplate?: PracticeTemplateSubmission;
   channelChecks?: Readonly<Record<string, { ok: boolean; message: string }>>;
 };
 
@@ -477,7 +478,11 @@ function renderAllSettingsPage(
   const errors = state?.fieldErrors ?? {};
   const channelChecks = state?.channelChecks ?? {};
   const practiceTemplate = consoleService.getPracticeTemplate();
-  const submittedPracticeTemplate = state?.submittedInput?.[PRACTICE_TEMPLATE_BODY_FIELD];
+  // 編集中の本文は表示元のページと組で戻す。今のページと組にすると、次の保存で上書きしてしまう。
+  const displayedTemplate = state?.submittedPracticeTemplate ?? {
+    body: practiceTemplate.preview,
+    pageId: practiceTemplate.status.pageId,
+  };
   const content = renderAllSettings({
     practiceDestination: renderSettingsForm(
       'notifications',
@@ -489,10 +494,8 @@ function renderAllSettingsPage(
     practiceTemplate: renderPracticeTemplate(
       {
         ...practiceTemplate,
-        preview:
-          typeof submittedPracticeTemplate === 'string'
-            ? submittedPracticeTemplate
-            : practiceTemplate.preview,
+        preview: displayedTemplate.body,
+        pageId: displayedTemplate.pageId,
       },
       templateFields,
       csrfToken,
@@ -568,8 +571,16 @@ function getNotice(value: unknown): string | undefined {
   return typeof value === 'string' ? notices[value] : undefined;
 }
 
+/** 設定を保存できなかったときの応答コード。入力の誤りでなければ、原因をログに残す。 */
+function settingsErrorStatus(error: unknown): number {
+  if (error instanceof ConfigValidationError || error instanceof AdminOperationError) return 400;
+  logger.error('管理画面からの設定の保存に失敗しました', { error });
+  return 503;
+}
+
 function safeAdminError(error: unknown): string {
   if (
+    error instanceof AdminTemplateSaveError ||
     error instanceof ConfigValidationError ||
     error instanceof ConfigEffectError ||
     error instanceof ConfigPartialUpdateError ||

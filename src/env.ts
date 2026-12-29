@@ -25,6 +25,8 @@ const envSchema = z
     NOTION_AUTOMATION_ALLOWED_AUTOMATION_IDS: z.string().min(1).optional(),
     NOTION_AUTOMATION_ALLOWED_ACTION_IDS: z.string().min(1).optional(),
     NOTION_AUTOMATION_ALLOWED_DATABASE_IDS: z.string().min(1).optional(),
+    // フォームの重複した回答を削除するデータベース。指定しなければ削除は行わない。
+    NOTION_AUTOMATION_FORM_DATABASE_IDS: z.string().optional(),
     ADMIN_ENABLED: booleanEnvironmentVariable,
     ADMIN_BASE_URL: z.string().url().optional(),
     ADMIN_AUTH_SECRET: z.string().min(32).optional(),

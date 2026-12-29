@@ -8,6 +8,8 @@ import { NotionService } from './notionService';
 export type PracticeNotificationResult = {
   practiceCount: number;
   sentCount: number;
+  /** 連絡文を生成できず、送信しなかった練習の件数 */
+  failedCount: number;
 };
 
 export async function notifyPractice(
@@ -22,16 +24,18 @@ export async function notifyPractice(
 
     if (practices.length === 0) {
       logger.info(`${daysFromToday} 日後の練習は見つかりませんでした`);
-      return { practiceCount: 0, sentCount: 0 };
+      return { practiceCount: 0, sentCount: 0, failedCount: 0 };
     }
 
+    // 生成の失敗は practiceService が理由とともに記録している。
+    const failedCount = practices.filter((practice) => practice.announceError).length;
     const announcements = practices
-      .map((practice) => practice.announceText.trim())
+      .map((practice) => practice.announceText?.trim() ?? '')
       .filter((announceText) => announceText.length > 0);
 
     if (announcements.length === 0) {
-      logger.info(`${daysFromToday} 日後の練習連絡はすべて空でした`);
-      return { practiceCount: practices.length, sentCount: 0 };
+      logger.info(`${daysFromToday} 日後の練習に、送信できる練習連絡はありませんでした`);
+      return { practiceCount: practices.length, sentCount: 0, failedCount };
     }
 
     logger.info(`練習連絡を ${channelId} に送信します`, { debug: true });
@@ -40,9 +44,9 @@ export async function notifyPractice(
     await discord.sendStringsToChannel(announcements, channelId);
 
     logger.info(`練習連絡の送信が正常に完了しました`, { debug: true });
-    return { practiceCount: practices.length, sentCount: announcements.length };
+    return { practiceCount: practices.length, sentCount: announcements.length, failedCount };
   } catch (err) {
-    logger.error('Error in announcePractice: ' + err);
+    logger.error('Error in announcePractice: ' + err, { error: err });
     throw err;
   }
 }
@@ -55,6 +59,16 @@ export type PracticeReminderResult = {
   /** リマインド日数を読み取れず、確認できなかった施設の件数 */
   invalidFacilityCount: number;
 };
+
+const MAX_REMIND_DAYS = 3650;
+
+/** リマインド日数を読み取る。「-3」や「7, 14」のような値は、別の日を通知しないよう不正とする。 */
+function parseRemindDays(value: string | undefined): number | undefined {
+  const text = value?.trim() ?? '';
+  if (!/^\d+$/.test(text)) return undefined;
+  const days = Number(text);
+  return days <= MAX_REMIND_DAYS ? days : undefined;
+}
 
 async function fetchRemindablePractices(
   notion: NotionService
@@ -76,22 +90,27 @@ async function fetchRemindablePractices(
 
   for (const facility of facilities) {
     const facilityName = getStringPropertyValue(facility, 'タイトル');
-    const daysFromToday = Number.parseInt(getStringPropertyValue(facility, 'リマインド') ?? '', 10);
+    const remindDays = getStringPropertyValue(facility, 'リマインド');
+    const daysFromToday = parseRemindDays(remindDays);
 
-    if (!facilityName || Number.isNaN(daysFromToday)) {
-      logger.error(`施設名またはリマインド日数が取得できませんでした: ${facilityName}`);
+    if (!facilityName || daysFromToday === undefined) {
+      logger.error(
+        `施設名またはリマインド日数を読み取れませんでした（施設: ${facilityName ?? '名称なし'}、日数: ${remindDays ?? '空'}）。日数は0〜${MAX_REMIND_DAYS}の整数で入力してください`
+      );
       invalidFacilityCount++;
       continue;
     }
 
     let practices = practicesByDay.get(daysFromToday);
     if (!practices) {
-      practices = await notion.practiceService.retrievePracticesForRelativeDay(daysFromToday);
+      practices = await notion.practiceService.findPracticesForRelativeDay(daysFromToday);
       practicesByDay.set(daysFromToday, practices);
     }
 
     for (const practice of practices) {
-      if (practice.place === facilityName) remindablePractices.set(practice.url, practice);
+      if (practice.place === facilityName) {
+        remindablePractices.set(practice.id ?? practice.url, practice);
+      }
     }
   }
 

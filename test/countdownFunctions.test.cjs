@@ -9,6 +9,7 @@ const {
   renderCountdownMessage,
   updateBotProfile,
 } = require('../dist/services/discord/functions/CountdownFunctions.js');
+const { handleCountdownCommand } = require('../dist/services/discord/commands/CountdownCommand.js');
 
 function jstDateString(daysFromToday) {
   return new Date(Date.now() + 9 * 60 * 60 * 1000 + daysFromToday * 24 * 60 * 60 * 1000)
@@ -65,6 +66,25 @@ test('formats and sends a forced countdown notification', async (t) => {
       channelId: 'countdown-channel',
     },
   ]);
+});
+
+test('falls back to the general channel when no countdown channel is set', async () => {
+  setCountdownConfig({ countdown_channelid: '' });
+  const channels = [];
+  await forceSendCountdownMessage({
+    discord: { sendStringsToChannel: async (_messages, channelId) => channels.push(channelId) },
+  });
+  assert.deepEqual(channels, ['general-channel']);
+
+  const replies = [];
+  const message = { reply: async (content) => replies.push(content) };
+  await handleCountdownCommand(message, ['channel'], {});
+  for (const key of ['discord_general_channelid', 'countdown_message']) {
+    config.notionConfigs.delete(key);
+  }
+  await handleCountdownCommand(message, [], {});
+  assert.match(replies[0], /general-channel/);
+  assert.match(replies[1], /メッセージ: 未設定\n.*\nチャンネル: 未設定/);
 });
 
 test('renders both readable double-brace and legacy countdown placeholders', () => {

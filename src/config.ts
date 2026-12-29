@@ -22,6 +22,7 @@ export const config = {
   configurationPages: configService.repository.pages,
   initializeConfig: () => configService.initialize(),
   getConfig: (key: string) => configService.get(key),
+  getOptional: (key: string) => configService.getOptional(key),
   getAllConfigs: () => configService.getAll(),
   setConfig: (key: string, value: string) => configService.update(key, value),
   createNotionValueProperty,

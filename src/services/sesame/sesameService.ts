@@ -8,59 +8,73 @@ import {
   SesameLockStatus,
 } from '../../types/types';
 import { logger } from '../../utils/logger';
-export class SesameService {
-  private enabled = false;
-  private sesameApiUrl = '';
-  private sesameApiToken = '';
-  private sesameDeviceUUID = '';
-  private sesamePublicKey = '';
 
-  private lockStatusMessage = {
-    [SesameLockStatus.Locked]: '倉庫｜🔐施錠中',
-    [SesameLockStatus.Unlocked]: '倉庫｜🈳解錠中',
-    [SesameLockStatus.Error]: '倉庫｜🔄取得中',
-  };
+const REQUEST_TIMEOUT_MS = 10_000;
+
+const REQUIRED_KEYS = [
+  'sesame_app_api_url',
+  'sesame_app_api_key',
+  'sesame_device_uuid',
+  'sesame_device_publickey',
+] as const;
+
+/** 表示メッセージが未設定のときに使う。「倉庫｜」は表示する側で付ける。 */
+const DEFAULT_LOCK_STATUS_MESSAGES = {
+  [SesameLockStatus.Locked]: '🔐施錠中',
+  [SesameLockStatus.Unlocked]: '🈳解錠中',
+  [SesameLockStatus.Error]: '🔄取得中',
+};
+
+type SesameConnection = { baseUrl: URL; apiKey: string; deviceUuid: string; publicKey: string };
+
+export class SesameService {
+  /** 接続に必要な設定がそろい、連携が有効なときだけ値を持つ。 */
+  private connection?: SesameConnection;
+  private lockStatusMessage: Record<SesameLockStatus, string> = DEFAULT_LOCK_STATUS_MESSAGES;
 
   constructor() {
     logger.info('SesameService の初期化を開始します。');
 
-    this.reloadConfiguration();
+    try {
+      this.reloadConfiguration();
+    } catch (error) {
+      // Sesame の設定不足で、ほかの機能まで起動できなくなることを防ぐ。
+      logger.error('Sesame の設定に不備があるため、Sesame 連携を無効にして起動します', { error });
+    }
 
     logger.info('SesameService の初期化が終了しました。');
   }
 
-  public reloadConfiguration() {
-    const configuredEnabled = config.getAllConfigs().get('sesame_enabled');
-    this.enabled = configuredEnabled ? configuredEnabled === 'true' : env.SESAME_ENABLED;
+  /**
+   * 設定を読み直す。有効にする設定なのに不備がある場合は、連携を止めたうえで例外を投げる。
+   * 管理画面や /reload で、反映できなかったことを伝えられるようにするため。
+   */
+  public reloadConfiguration(): void {
+    this.connection = undefined;
 
-    if (!this.enabled) {
-      this.sesameApiUrl = '';
-      this.sesameApiToken = '';
-      this.sesameDeviceUUID = '';
-      this.sesamePublicKey = '';
+    const configuredEnabled = config.getOptional('sesame_enabled');
+    const enabled = configuredEnabled ? configuredEnabled === 'true' : env.SESAME_ENABLED;
+    if (!enabled) {
       logger.info('Sesame integration is disabled');
       return;
     }
 
-    this.sesameApiUrl = config.getConfig('sesame_app_api_url');
-    this.sesameApiToken = config.getConfig('sesame_app_api_key');
-    this.sesameDeviceUUID = config.getConfig('sesame_device_uuid');
-    this.sesamePublicKey = config.getConfig('sesame_device_publickey');
-
-    if (
-      !this.sesameApiUrl ||
-      !this.sesameApiToken ||
-      !this.sesameDeviceUUID ||
-      !this.sesamePublicKey
-    ) {
-      throw new Error('Configuration not found for Sesame API');
+    const missingKeys = REQUIRED_KEYS.filter((key) => !config.getOptional(key));
+    if (missingKeys.length > 0) {
+      throw new Error(`Sesame の設定が不足しています: ${missingKeys.join(', ')}`);
     }
 
     this.loadSesameLockStatusMessage();
+    this.connection = {
+      baseUrl: parseBaseUrl(config.getConfig('sesame_app_api_url')),
+      apiKey: config.getConfig('sesame_app_api_key'),
+      deviceUuid: config.getConfig('sesame_device_uuid'),
+      publicKey: config.getConfig('sesame_device_publickey'),
+    };
   }
 
   public isEnabled(): boolean {
-    return this.enabled;
+    return this.connection !== undefined;
   }
 
   public getSesameLockStatusMessage(status: SesameLockStatus): string {
@@ -69,14 +83,19 @@ export class SesameService {
 
   public loadSesameLockStatusMessage() {
     this.lockStatusMessage = {
-      [SesameLockStatus.Locked]: config.getConfig('sesame_message_when_locked'),
-      [SesameLockStatus.Unlocked]: config.getConfig('sesame_message_when_unlocked'),
-      [SesameLockStatus.Error]: config.getConfig('sesame_message_when_loading'),
+      [SesameLockStatus.Locked]:
+        config.getOptional('sesame_message_when_locked') ??
+        DEFAULT_LOCK_STATUS_MESSAGES[SesameLockStatus.Locked],
+      [SesameLockStatus.Unlocked]:
+        config.getOptional('sesame_message_when_unlocked') ??
+        DEFAULT_LOCK_STATUS_MESSAGES[SesameLockStatus.Unlocked],
+      [SesameLockStatus.Error]:
+        config.getOptional('sesame_message_when_loading') ??
+        DEFAULT_LOCK_STATUS_MESSAGES[SesameLockStatus.Error],
     };
   }
 
   public async getSesameDeviceStatus(): Promise<SesameDeviceStatus> {
-    if (!this.enabled) throw new Error('Sesame integration is disabled');
     const history = await this.retrieveKeyHistory();
 
     if (history.length === 0) {
@@ -119,8 +138,10 @@ export class SesameService {
   }
 
   public async retrieveKeyHistory(): Promise<SesameHistory[]> {
-    const url = new URL(`${this.sesameDeviceUUID}/history`, this.sesameApiUrl);
-    url.searchParams.append('a', this.sesamePublicKey);
+    const { connection } = this;
+    if (!connection) throw new Error('Sesame integration is disabled');
+    const url = new URL(`${encodeURIComponent(connection.deviceUuid)}/history`, connection.baseUrl);
+    url.searchParams.append('a', connection.publicKey);
     url.searchParams.append('lg', '1');
 
     logger.info('Sesame の履歴を取得します。');
@@ -128,8 +149,10 @@ export class SesameService {
     try {
       const response = await axios.get(url.toString(), {
         headers: {
-          'x-api-key': this.sesameApiToken,
+          'x-api-key': connection.apiKey,
         },
+        // 応答がないまま、5分ごとの更新やコマンドが待ち続けないようにする。
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
 
       if (response.status == 200) {
@@ -143,12 +166,13 @@ export class SesameService {
       }
       return [];
     } catch (error) {
-      if (axios.isAxiosError(error)) {
-        const response = error.response;
-        logger.error(`Sesame API Error: ${response?.status} - ${error.message}`);
-      } else {
-        logger.error(`Sesame API Error: ${error instanceof Error ? error.message : String(error)}`);
-      }
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+      const reason = axios.isCancel(error)
+        ? `${REQUEST_TIMEOUT_MS / 1_000}秒以内に応答がありませんでした`
+        : error instanceof Error
+          ? error.message
+          : String(error);
+      logger.error(`Sesame API Error: ${status ?? '応答なし'} - ${reason}`, { error });
 
       return [];
     }
@@ -159,4 +183,16 @@ export class SesameService {
     const candidate = data as Record<string, unknown>;
     return Array.isArray(candidate.histories) && typeof candidate.cursor === 'number';
   }
+}
+
+/** 末尾の / がないと、相対パスの結合で最後の階層が失われるため補う。 */
+function parseBaseUrl(value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch (error) {
+    throw new Error('Sesame API の URL が不正です', { cause: error });
+  }
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
 }
