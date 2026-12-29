@@ -6,21 +6,16 @@ globalThis.process.env.SESAME_ENABLED = 'false';
 globalThis.process.env.NOTION_AUTOMATION_ENABLED = 'false';
 globalThis.process.env.PORT = '0';
 
-const { handleSesameStatusCommand } = require('../dist/services/discord/commands/SesameCommand.js');
+const { sesameCommand } = require('../dist/services/discord/commands/SesameCommand.js');
 const { WebServerService } = require('../dist/services/webapi/webServerService.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
 test('Sesame command remains disabled without constructing the integration', async () => {
-  const replies = [];
+  const context = createCommandContext();
 
-  await handleSesameStatusCommand(
-    {
-      reply: async (message) => replies.push(message),
-    },
-    [],
-    {}
-  );
+  await sesameCommand.execute(context);
 
-  assert.deepEqual(replies, ['Sesame 連携は停止中です']);
+  assert.deepEqual(context.replies, ['Sesame 連携は停止中です']);
 });
 
 test('Notion automation endpoint returns service unavailable while disabled', async (t) => {

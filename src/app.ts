@@ -11,6 +11,7 @@ import { AdminConsoleService } from './services/admin/adminConsoleService';
 import { AdminLoginLinkService } from './services/admin/adminLoginLinkService';
 import { AdminLoginTokenService } from './services/admin/adminLoginTokenService';
 import { LogMessage, Services } from './types/types';
+import { registerShutdownSignals, ShutdownStep } from './shutdown';
 import { logger } from './utils/logger';
 
 export function formatDiscordLogMessage(logMessage: LogMessage): string {
@@ -46,6 +47,33 @@ export const main = async (initialize: () => Promise<void> = initializeServices)
 // 主要なサービスを束ねる変数
 let services: Services;
 
+/** 起動を始めたサービス。起動の途中で停止の合図を受けても、ここまでの分を止める。 */
+const started: {
+  web?: Pick<WebServerService, 'stop'>;
+  cron?: Pick<CronService, 'stop'>;
+  discord?: { client: Pick<DiscordService['client'], 'destroy'> };
+} = {};
+
+/** 受付を先に閉じ、新しい処理が始まらない状態にしてから、送信に使う Discord を切断する。 */
+export function createShutdownSteps({ web, cron, discord }: typeof started): ShutdownStep[] {
+  return [
+    ...(web ? [{ name: 'HTTPの受付', stop: () => web.stop() }] : []),
+    ...(cron ? [{ name: '定期処理', stop: () => cron.stop() }] : []),
+    ...(discord
+      ? [
+          {
+            name: 'Discordへの接続',
+            stop: async () => {
+              // 切断した後のログを、Discord へ送ろうとしない。
+              logger.removeAllListeners('discordLog');
+              await discord.client.destroy();
+            },
+          },
+        ]
+      : []),
+  ];
+}
+
 export const initializeServices = async () => {
   try {
     // config の初期化
@@ -74,6 +102,7 @@ export const initializeServices = async () => {
     );
 
     // DiscordService（Client を起動する）
+    started.discord = discordService;
     await discordService.start();
 
     // Logger の Discord 出力を紐付け
@@ -120,10 +149,11 @@ export const initializeServices = async () => {
 
     // CronService
     const cronService = new CronService(services, adminLoginLinks);
+    started.cron = cronService;
     await cronService.start();
 
     // WebService
-    new WebServerService(services, {
+    started.web = new WebServerService(services, {
       ...(adminTokenService && adminConsoleService && adminSessionSecret
         ? {
             admin: {
@@ -156,6 +186,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 if (require.main === module) {
+  registerShutdownSignals(() => createShutdownSteps(started));
   main().then(() => {
     logger.info('glineze アプリケーションが起動しました');
   });

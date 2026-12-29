@@ -16,9 +16,10 @@ Object.assign(globalThis.process.env, {
 const { createAdminRouter } = require('../../dist/services/admin/adminRouter.js');
 const { AdminOperationError } = require('../../dist/services/admin/adminConsoleService.js');
 
-async function createSubject(t) {
+async function createSubject(t, { javaScriptEnabled = true } = {}) {
   const values = {
     countdown_title: '演奏会',
+    countdown_message: '{{title}}まで{days}日',
     countdown_channelid: '123456789012345678',
     practice_databaseid: '11111111111111111111111111111111',
     sesame_enabled: 'false',
@@ -39,7 +40,12 @@ async function createSubject(t) {
     getConfigReloadStatus: () => ({}),
     getSettings: (category) => {
       if (category === 'countdown') {
-        return [field('countdown_title'), field('countdown_channelid', { discordChannel: true })];
+        return [
+          field('countdown_title'),
+          field('countdown_channelid', { discordChannel: true }),
+          field('countdown_notify_days', { configured: false }),
+          field('countdown_message', { input: 'textarea' }),
+        ];
       }
       if (category === 'advanced') {
         return [field('practice_databaseid', { notionDatabase: true })];
@@ -50,7 +56,6 @@ async function createSubject(t) {
     getPracticeTemplate: () => ({
       status: { message: 'テスト', pageId: template.pageId },
       preview: template.body,
-      placeholders: [],
     }),
     getSystemStatus: () => ({ nodeEnv: 'test' }),
     verifyDiscordChannel: async (key, value) => {
@@ -73,22 +78,21 @@ async function createSubject(t) {
     rotateLoginLink: async () => operations.push(['rotate-link']),
   };
   const app = express();
-  app.use(
-    '/admin',
-    createAdminRouter({
-      consoleService,
-      developmentAccess: true,
-      secureCookies: false,
-      sessionSecret: 'browser-test-only-session-secret',
-      sessionTtlMs: 60_000,
-      dashboard: () => ({
-        overall: 'operational',
-        generatedAt: new Date().toISOString(),
-        services: [],
-        system: { uptimeSeconds: 1, requestsToday: 0, startedAt: new Date().toISOString() },
-      }),
-    })
-  );
+  const admin = createAdminRouter({
+    consoleService,
+    developmentAccess: true,
+    secureCookies: false,
+    sessionSecret: 'browser-test-only-session-secret',
+    sessionTtlMs: 60_000,
+    dashboard: () => ({
+      overall: 'operational',
+      generatedAt: new Date().toISOString(),
+      services: [],
+      system: { uptimeSeconds: 1, requestsToday: 0, startedAt: new Date().toISOString() },
+    }),
+  });
+  t.after(() => admin.close());
+  app.use('/admin', admin.router);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => {
     server.closeAllConnections();
@@ -101,7 +105,7 @@ async function createSubject(t) {
     args: ['--no-sandbox'],
   });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ javaScriptEnabled });
   page.setDefaultTimeout(5_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -137,7 +141,7 @@ async function waitForSaved(page) {
   );
 }
 
-test('htmx checks work after navigation, save and system actions without document reloads', async (t) => {
+test('checks work after navigation, save and system actions without document reloads', async (t) => {
   const { page, origin, documents, operations } = await createSubject(t);
   await page.goto(`${origin}/admin`);
   await page.locator('.primary-nav a[href="/admin/settings"]').click();
@@ -315,4 +319,126 @@ test('an edited template body stays paired with the page it was displayed from',
   await waitForSaved(page);
   const expected = ['save', { countdown_title: '未保存' }, { body: 'Bを編集', pageId: 'page-b' }];
   assert.deepEqual(operations, [expected, expected]);
+});
+
+test('an unset optional setting can be edited and left empty without blocking the save', async (t) => {
+  const { page, origin, operations } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  const days = page.locator('#setting-countdown_notify_days');
+  const warning = page.locator('[data-client-validation-for="countdown_notify_days"]');
+  assert.equal(await warning.isVisible(), false);
+
+  await edit(page, 'countdown_notify_days', 'あした');
+  assert.equal(await warning.isVisible(), true);
+  await days.fill('');
+  assert.equal(await warning.isVisible(), false);
+  await edit(page, 'countdown_title', '保存できる題');
+  await page.locator('[data-save-button]').click();
+  await waitForSaved(page);
+  assert.deepEqual(operations, [['save', { countdown_title: '保存できる題' }, undefined]]);
+});
+
+test('previews use the shared samples and point out unsupported placeholders', async (t) => {
+  const { page, origin } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  const countdown = page.locator('[data-preview-source="setting-countdown_message"]');
+  assert.equal(await countdown.textContent(), '第12回定期演奏会まで8日');
+
+  await edit(page, 'practice_template_body', '{{room}} {title} {{unknown}} ');
+  await page.locator('[data-insert-placeholder="{{timeText}}"]').click();
+  const practice = page.locator('[data-preview-source="practice-template-body"]');
+  assert.equal(await practice.textContent(), '練習室A {title} {{unknown}} 18:00〜21:00');
+  assert.deepEqual(await practice.locator('.invalid-placeholder').allTextContents(), [
+    '{{unknown}}',
+  ]);
+});
+
+test('discarding changes restores the values and a Notion URL becomes its database ID', async (t) => {
+  const { page, origin } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  const id = 'abcdefabcdefabcdefabcdefabcdefab';
+  await edit(page, 'practice_databaseid', `https://app.notion.com/p/workspace/${id}?v=1`);
+  const database = page.locator('#setting-practice_databaseid');
+  assert.equal(await database.inputValue(), id);
+
+  await page.locator('#setting-sesame_enabled').check();
+  await page.locator('[data-save-dock] button[type="reset"]').click();
+  assert.equal(await database.inputValue(), '11111111111111111111111111111111');
+  assert.equal(await page.locator('#setting-sesame_enabled').isChecked(), false);
+  assert.equal(await page.locator('[data-save-dock]').isVisible(), false);
+});
+
+test('checks and system actions also work without JavaScript', async (t) => {
+  const { page, origin, operations } = await createSubject(t, { javaScriptEnabled: false });
+  await page.goto(`${origin}/admin/settings`);
+  await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+  await page.waitForURL('**/admin/actions/verify-channel');
+  assert.match(
+    await page.locator('#setting-feedback-countdown_channelid').textContent(),
+    /確認できました: テストサーバー・テストチャンネル/
+  );
+  await page.locator('[formaction="/admin/actions/reload-config"]').click();
+  await page.waitForURL('**/admin/settings?result=config-reloaded#system');
+  assert.deepEqual(
+    operations.map(([name]) => name),
+    ['verify-channel', 'reload-config']
+  );
+});
+
+test('an expired session or form during a check shows the page that explains it', async (t) => {
+  const { page, origin, operations } = await createSubject(t);
+  await page.goto(`${origin}/admin/settings`);
+  await page.evaluate(() => {
+    globalThis.document.querySelector('#settings-form [name="_csrf"]').value = 'expired';
+  });
+  await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+  await page.getByText('フォームの有効期限が切れました').waitFor();
+  assert.equal(await page.locator('[data-request-error]').count(), 0);
+  assert.deepEqual(operations, []);
+
+  // 案内どおりに再読込すると、設定画面に戻って確認できる。
+  await page.reload();
+  await verify(page, 'countdown_channelid');
+
+  await page.route('**/admin/actions/verify-channel', (route) =>
+    route.fulfill({
+      status: 401,
+      contentType: 'text/html; charset=utf-8',
+      body: '<title>ログイン</title><header></header><main><h1>ログインが必要です</h1></main>',
+    })
+  );
+  await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+  await page.getByRole('heading', { name: 'ログインが必要です' }).waitFor();
+  assert.equal(page.url(), `${origin}/admin/settings`);
+});
+
+test('a check that finishes after leaving the page changes nothing', async (t) => {
+  const { page, origin } = await createSubject(t);
+  for (const finish of [
+    (route) => route.continue(),
+    (route) => route.abort('failed'),
+    (route) => route.fulfill({ status: 403, contentType: 'text/html', body: '<main></main>' }),
+  ]) {
+    await page.goto(`${origin}/admin/settings`);
+    let held;
+    const requested = new Promise((resolve) => {
+      held = resolve;
+    });
+    await page.route('**/admin/actions/verify-channel', held);
+    await page.locator('button[name="_verify"][value="countdown_channelid"]').click();
+    const route = await requested;
+    await page.locator('.primary-nav a[href="/admin"]').click();
+    await page.locator('.dashboard-content').waitFor();
+    const before = await page.locator('main').innerHTML();
+
+    const settled = Promise.race([
+      page.waitForEvent('requestfinished', (request) => request.url().includes('verify-channel')),
+      page.waitForEvent('requestfailed', (request) => request.url().includes('verify-channel')),
+    ]);
+    await finish(route);
+    await settled;
+    await page.evaluate(() => new Promise((resolve) => globalThis.setTimeout(resolve, 50)));
+    assert.equal(await page.locator('main').innerHTML(), before);
+    await page.unroute('**/admin/actions/verify-channel');
+  }
 });

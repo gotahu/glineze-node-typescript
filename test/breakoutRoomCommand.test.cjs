@@ -1,13 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const {
-  handleBreakoutRoomCommand,
-} = require('../dist/services/discord/commands/BreakoutRoomCommand.js');
+const { breakoutRoomCommand } = require('../dist/services/discord/commands/BreakoutRoomCommand.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
-function makeMessage() {
+function makeContext(subcommand, options) {
   const deletedChannels = [];
-  const replies = [];
   const channels = new Map([
     [
       'breakout-room',
@@ -29,49 +27,37 @@ function makeMessage() {
     ],
   ]);
 
-  return {
-    deletedChannels,
-    message: {
-      guild: { channels: { cache: channels } },
-      reply: async (reply) => {
-        replies.push(reply);
-      },
-    },
-    replies,
-  };
+  const guild = { channels: { cache: channels } };
+  return { deletedChannels, context: createCommandContext({ subcommand, options, guild }) };
 }
 
 test('requires explicit confirmation', async () => {
-  const { deletedChannels, message, replies } = makeMessage();
+  const { deletedChannels, context } = makeContext('remove', { confirm: false });
 
-  await handleBreakoutRoomCommand(message, ['remove']);
+  await breakoutRoomCommand.execute(context);
 
   assert.deepEqual(deletedChannels, []);
-  assert.deepEqual(replies, [
-    {
-      content: 'すべてのブレイクアウトルームを削除するには確認が必要です',
-    },
-  ]);
+  assert.deepEqual(context.replies, ['実行するには `confirm` をオンにしてください。']);
 });
 
 test('removes breakout rooms after confirmation', async () => {
-  const { deletedChannels, message, replies } = makeMessage();
+  const { deletedChannels, context } = makeContext('remove', { confirm: true });
 
-  await handleBreakoutRoomCommand(message, ['remove', 'confirm']);
+  await breakoutRoomCommand.execute(context);
 
   assert.deepEqual(deletedChannels, ['BR-1']);
-  assert.deepEqual(replies, []);
+  assert.deepEqual(context.replies, ['コマンドを実行しました。']);
 });
 
 test('waits for every deletion and reports the rooms that could not be removed', async () => {
-  const { deletedChannels, message, replies } = makeMessage();
-  message.guild.channels.cache.set('locked-room', {
+  const { deletedChannels, context } = makeContext('remove', { confirm: true });
+  context.interaction.guild.channels.cache.set('locked-room', {
     name: 'BR-2',
     delete: async () => {
       throw new Error('Missing Permissions');
     },
   });
-  message.guild.channels.cache.set('slow-room', {
+  context.interaction.guild.channels.cache.set('slow-room', {
     name: 'BR-3',
     delete: async () => {
       await new Promise((resolve) => globalThis.setImmediate(resolve));
@@ -79,8 +65,22 @@ test('waits for every deletion and reports the rooms that could not be removed',
     },
   });
 
-  await handleBreakoutRoomCommand(message, ['remove', 'confirm']);
+  await breakoutRoomCommand.execute(context);
 
   assert.deepEqual(deletedChannels, ['BR-1', 'BR-3']);
-  assert.deepEqual(replies, ['ブレイクアウトルーム 1 件を削除できませんでした']);
+  assert.deepEqual(context.replies, ['ブレイクアウトルーム 1 件を削除できませんでした']);
+});
+
+test('creates the requested number of rooms and always answers', async () => {
+  const created = [];
+  const context = createCommandContext({
+    subcommand: 'create',
+    options: { count: 2 },
+    guild: { channels: { create: async ({ name }) => created.push(name) } },
+  });
+
+  await breakoutRoomCommand.execute(context);
+
+  assert.deepEqual(created, ['BR-1', 'BR-2']);
+  assert.deepEqual(context.replies, ['コマンドを実行しました。']);
 });

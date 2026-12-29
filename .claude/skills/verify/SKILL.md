@@ -11,7 +11,7 @@ description: Glinezeの変更が動くことを、テスト・型・Lintと、Di
 
 - このリポジトリの`.env`には本番のDiscordとNotionの認証情報が入っている。`npm run dev`と`npm start`は本番のボットでログインし、本番の設定データベースを読み書きする。利用者の明示の指示がない限り起動しない。
 - 動作の確認には、ダミーの環境変数で起動する`npm run preview`を使う。設定はメモリ上だけで保持し、外部には通信しない。
-- `npm test`も`.env`を読む（dotenvは既存の環境変数を上書きしない）。テストが設定していない値は`.env`の値になるため、テストの結果が手元の`.env`に左右されていないか、失敗時は確かめる。
+- `npm test`と`npm run preview`は`.env`を読まない。`.env`を読むのは`npm start`と`npm run dev`だけである。シェルで設定した環境変数はテストにも渡るため、失敗時は影響していないか確かめる。
 - Nodeのバージョンは、CI（`.github/workflows/ci.yml`）とDockerfileでそろえる。片方だけを更新しない。
 
 ## 手順
@@ -60,14 +60,14 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 | ステータスページ・Web API | `src/services/webapi/statusPage.ts`、`webServerService.ts` | `statusPage`、`webServerLifecycle` | `/`、`/api/status`、`/health` |
 | ログイン回数の制限・接続元の判定 | `src/services/webapi/clientAddress.ts` | `loginRateLimit` | 不可（前段のプロキシがない） |
 | Notion Automationのwebhook | `src/services/webapi/notion*` | `notionWebhookSecurity`、`notionAutomationService`、`notionAutomationHttp` | 不可（プレビューでは無効） |
-| Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`breakoutRoom*`、`deleteChannelCommand`、`reload` | 不可 |
+| Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`slashCommandRegistry`、`breakoutRoom*`、`deleteChannelCommand`、`reload` | 不可 |
 | Discordの補助機能 | `src/services/discord/functions/*`、`threadMember.ts`、`allMembersRole.ts`、`messageHandler.ts`、`discordInteraction.ts`、`sesameDiscordService.ts` | `relayFunction`、`countdownFunctions`、`threadMember`、`allMembersRole`、`discordInteraction`、`sesameDiscordService` | 不可 |
 | 練習連絡 | `src/services/notion/practice*` | `practice`、`practiceTemplate` | 管理画面のテンプレート表示のみ |
 | 集金の照会 | `src/services/notion/shukinService.ts` | `shukinService` | 不可 |
 | Sesame | `src/services/sesame/sesameService.ts`、`sesameDiscordService.ts` | `sesameService`、`sesameDiscordService` | 不可 |
 | リマインダー | `src/services/reminder/*`、`reminderInteractions.ts` | `reminderService`、`reminderInteractions` | 不可 |
 | 定期処理 | `src/services/cron/CronService.ts` | `cronService` | 不可 |
-| 環境変数・起動 | `src/env.ts`、`src/app.ts` | `env`、`appBootstrap`、`disabledIntegrations` | プレビューの起動ログ |
+| 環境変数・起動・停止 | `src/env.ts`、`src/app.ts`、`src/shutdown.ts` | `env`、`appBootstrap`、`shutdown`、`disabledIntegrations` | プレビューの起動ログ |
 | ログ | `src/utils/logger.ts`、`logMetadata.ts` | `logger` | 不可 |
 
 テストのファイル名は`test/<名前>.test.cjs`である。
@@ -76,13 +76,13 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 
 次のモジュールは、テストから直接読み込まれていない。変更したときは、テストを追加するか、未確認として報告する。
 
-- Discordのコマンド: `PracticeCommand`、`ShukinCommand`、`UpdateBotProfileCommand`
+- Discordのコマンド: `PracticeCommand`、`ShukinCommand`
 
 ## 依存パッケージを更新したとき
 
 Dependabotの更新は、CIが通っても画面が壊れることがある。2026年12月の`@tabler/icons-webfont`3.53への更新では、フォントが分割ファイルになった。管理画面は`tabler-icons.woff2`しか配信していなかったため、アイコンが表示されなくなった。CIでは検出できず、`npm run verify:assets`で見つかった。
 
-- 管理画面で使うパッケージ（`@tabler/icons-webfont`、`htmx.org`）の更新では、手順3を必ず行う。
+- 管理画面で使うパッケージ（`@tabler/icons-webfont`）の更新では、手順3を必ず行う。
 - `discord.js`と`@notionhq/client`の更新では、型と単体テストに加え、変更履歴で破壊的変更を確かめる。実際の通信は確かめられないため、その旨を報告する。
 
 ## 報告の形

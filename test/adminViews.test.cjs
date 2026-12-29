@@ -1,8 +1,11 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { ADMIN_CLIENT_JS } = require('../dist/services/admin/adminClient.js');
-const { AVAILABLE_PLACEHOLDERS } = require('../dist/services/notion/practiceTemplateService.js');
-const { renderDashboard, renderSettingsForm } = require('../dist/services/admin/adminViews.js');
+const { PRACTICE_PLACEHOLDERS } = require('../dist/services/messagePlaceholders.js');
+const {
+  renderDashboard,
+  renderPracticeTemplate,
+  renderSettingsForm,
+} = require('../dist/services/admin/adminViews.js');
 
 const snapshot = {
   overall: 'operational',
@@ -64,7 +67,6 @@ test('invalid fields expose both their help text and server error to assistive t
         configured: true,
       },
     ],
-    'test-csrf',
     { countdown_date: '実在する日を入力してください。' }
   );
   const input = html.match(/<input\s+id="setting-countdown_date"[^>]+>/)?.[0];
@@ -78,8 +80,34 @@ test('invalid fields expose both their help text and server error to assistive t
   assert.match(html, /id="setting-feedback-countdown_date"[^]*?実在する日を入力してください。/);
 });
 
-test('previews every placeholder that the practice template supports', () => {
-  const block = ADMIN_CLIENT_JS.match(/const practicePreviewValues = \{([\s\S]*?)\n {2}\};/)[1];
-  const keys = [...block.matchAll(/^ {4}(\w+):/gm)].map((match) => match[1]);
-  assert.deepEqual(keys.toSorted(), [...AVAILABLE_PLACEHOLDERS].toSorted());
+test('offers and previews every placeholder that the practice template supports', () => {
+  const html = renderPracticeTemplate({ status: { message: '' }, preview: '本文' }, []);
+  const [, encoded] = html.match(/data-preview-values="([^"]*)"/);
+  const values = JSON.parse(encoded.replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+  const inserted = [...html.matchAll(/data-insert-placeholder="{{(\w+)}}"[^>]*>([^<]+) </g)];
+
+  assert.deepEqual(
+    values,
+    Object.fromEntries(
+      Object.entries(PRACTICE_PLACEHOLDERS).map(([key, { sample }]) => [key, sample])
+    )
+  );
+  assert.deepEqual(
+    inserted.map(([, key, label]) => [key, label]),
+    Object.entries(PRACTICE_PLACEHOLDERS).map(([key, { label }]) => [key, label])
+  );
+});
+
+test('requires only the settings that already have a value', () => {
+  const render = (configured, input) =>
+    renderSettingsForm('countdown', [
+      { key: 'countdown_title', label: '題', description: '', input, value: '', configured },
+    ]);
+
+  for (const input of ['text', 'textarea']) {
+    assert.match(render(true, input), /※必須/);
+    assert.match(render(true, input), /\srequired\s/);
+    assert.match(render(false, input), /任意（未設定）/);
+    assert.doesNotMatch(render(false, input), /※必須|\srequired\s/);
+  }
 });

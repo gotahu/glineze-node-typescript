@@ -43,14 +43,15 @@ function createSubject(values = {}, discord, notionClient) {
       return { source: 'notion', updated: true, message: '更新済み' };
     },
   };
-  const subject = new AdminConsoleService(configs, {
+  const runtime = {
     notion: {
       practiceTemplateService: template,
       ...(notionClient ? { client: notionClient } : {}),
     },
     ...(discord ? { discord } : {}),
-  });
-  return { subject, updates, templateUpdates, template, configs };
+  };
+  const subject = new AdminConsoleService(configs, runtime);
+  return { subject, runtime, updates, templateUpdates, template, configs };
 }
 
 test('never returns stored secret values in a settings view model', () => {
@@ -79,6 +80,17 @@ test('always exposes the persisted Sesame runtime toggle', () => {
 
   assert.equal(field.input, 'boolean');
   assert.equal(field.value, 'false');
+});
+
+test('shows the environment value while the Sesame toggle has never been saved', () => {
+  // 設定不足で自動的に止まっていても、SesameService が従う値を見せる。
+  for (const stored of [{}, { sesame_enabled: '' }]) {
+    const { subject, runtime } = createSubject(stored);
+    runtime.sesame = { isEnabled: () => false };
+    const field = subject.getSettings('sesame').find((item) => item.key === 'sesame_enabled');
+    assert.equal(field.value, 'true');
+    assert.equal(subject.getSystemStatus().sesameEnabled, false);
+  }
 });
 
 test('verifies that a Discord channel exists and is sendable', async () => {
@@ -319,7 +331,6 @@ test('exposes a safe system summary and practice-template preview', () => {
 
   const template = subject.getPracticeTemplate();
   assert.equal(template.preview, 'template {{dateLabel}}');
-  assert.equal(template.placeholders.includes('dateLabel'), true);
 });
 
 test('updates the practice template only when its body changed and reports it as saved', async () => {

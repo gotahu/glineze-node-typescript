@@ -2,7 +2,7 @@
 // 実行前に npm run build が必要。npm run preview でビルドと起動をまとめて行う。
 // 設定値はメモリ上だけで保持し、保存しても Notion には書き込まない。
 
-// dotenv は既存の環境変数を上書きしないため、.env の本番値より先にダミー値を入れる。
+// .env は読み込まれない。シェルに設定されている本番の値も、ここでダミー値に置き換える。
 Object.assign(globalThis.process.env, {
   NODE_ENV: 'test',
   PORT: globalThis.process.env.PREVIEW_PORT || '4310',
@@ -13,7 +13,7 @@ Object.assign(globalThis.process.env, {
   SESAME_ENABLED: 'false',
   NOTION_AUTOMATION_ENABLED: 'false',
 });
-// DISCORD_LOG_CHANNEL_ID は .env から読まれても、Discord のクライアントを作らないため送信されない。
+// DISCORD_LOG_CHANNEL_ID がシェルに設定されていても、Discord のクライアントを作らないため送信されない。
 
 const { ConfigService } = require('../dist/config/service.js');
 const { ConfigStore } = require('../dist/config/store.js');

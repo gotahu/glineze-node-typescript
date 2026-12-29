@@ -1,16 +1,21 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { handleVersionCommand } = require('../dist/services/discord/commands/VersionCommand.js');
+const {
+  isValidCountdownDate,
+  normalizeNotifyDays,
+} = require('../dist/services/discord/commands/CountdownCommand.js');
+const { configCommand } = require('../dist/services/discord/commands/ConfigCommand.js');
+const { versionCommand } = require('../dist/services/discord/commands/VersionCommand.js');
 const { getBuildInfo } = require('../dist/utils/buildInfo.js');
 const practiceFunctions = require('../dist/services/notion/practiceFunctions.js');
 const { config } = require('../dist/config.js');
 const {
+  handleAutocomplete,
   handleSlashCommand,
-  isValidCountdownDate,
-  normalizeNotifyDays,
   slashCommandData,
 } = require('../dist/services/discord/slashCommands.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
 test('registers documented Discord application commands', () => {
   const commands = new Map(slashCommandData.map((command) => [command.name, command]));
@@ -308,7 +313,59 @@ test('reports the actual outcome of a manual place reminder', async (t) => {
 });
 
 test('reports the same version as the health endpoint', async () => {
-  const replies = [];
-  await handleVersionCommand({ reply: async (content) => replies.push(content) });
-  assert.deepEqual(replies, [`v${getBuildInfo().version}`]);
+  assert.equal(getBuildInfo().version, require('../package.json').version);
+  const context = createCommandContext();
+  await versionCommand.execute(context);
+  assert.deepEqual(context.replies, [`v${getBuildInfo().version}`]);
+});
+
+test('suggests setting keys only to members who may run the command', async (t) => {
+  config.notionConfigs.clear();
+  t.after(() => config.notionConfigs.clear());
+  config.notionConfigs.set('countdown_title', '演奏会');
+  config.notionConfigs.set('practice_databaseid', 'database');
+  const suggest = async (commandName, role) => {
+    const responses = [];
+    await handleAutocomplete({
+      commandName,
+      inGuild: () => true,
+      guild: {},
+      member: { roles: { cache: new Map([['role', { name: role }]]) } },
+      options: { getFocused: () => 'COUNT' },
+      respond: async (choices) => responses.push(choices),
+    });
+    return responses;
+  };
+
+  assert.deepEqual(await suggest('config', '技術'), [
+    [{ name: 'countdown_title', value: 'countdown_title' }],
+  ]);
+  assert.deepEqual(await suggest('config', '団員'), [[]]);
+  assert.deepEqual(await suggest('version', '技術'), []);
+});
+
+test('hides secrets and splits long answers of /config', async (t) => {
+  config.notionConfigs.clear();
+  t.after(() => config.notionConfigs.clear());
+  config.notionConfigs.set('sesame_app_api_key', 'stored-secret');
+  config.notionConfigs.set('countdown_message', 'あ'.repeat(4_000));
+  const followUps = [];
+  const run = async (options) => {
+    const context = createCommandContext({
+      ...options,
+      followUp: async (payload) => followUps.push(payload),
+    });
+    await configCommand.execute(context);
+    return context.replies;
+  };
+
+  const [list] = await run({ subcommand: 'list' });
+  assert.match(list, /`sesame_app_api_key`: ••••/);
+  assert.doesNotMatch(list, /stored-secret/);
+  assert.equal(followUps.length, 0);
+
+  const [first] = await run({ subcommand: 'get', options: { key: 'countdown_message' } });
+  assert.ok(first.length <= 1_900);
+  assert.equal(followUps.length, 2);
+  assert.ok(followUps.every(({ content, flags }) => content.length <= 1_900 && flags));
 });

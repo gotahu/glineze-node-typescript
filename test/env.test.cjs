@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { mkdtempSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
@@ -9,7 +9,7 @@ const envModule = path.resolve(globalThis.process.cwd(), 'dist/env.js');
 
 function evaluateEnv(
   overrides,
-  { cwd = '/tmp', code = `require(${JSON.stringify(envModule)})` } = {}
+  { cwd = '/tmp', nodeOptions = [], code = `require(${JSON.stringify(envModule)})` } = {}
 ) {
   const childEnv = {
     PATH: globalThis.process.env.PATH,
@@ -22,35 +22,41 @@ function evaluateEnv(
     ADMIN_ENABLED: 'false',
     ...overrides,
   };
-  return spawnSync(globalThis.process.execPath, ['-e', code], {
+  return spawnSync(globalThis.process.execPath, [...nodeOptions, '-e', code], {
     cwd,
     env: childEnv,
     encoding: 'utf8',
   });
 }
 
-test('loads quoted .env values without overriding externally supplied environment variables', (t) => {
+test('reads .env only through the Node option that the start scripts use', (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'glineze-env-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   writeFileSync(
     path.join(cwd, '.env'),
     'DISCORD_BOT_TOKEN=file-token\nNOTION_TOKEN="file-token # quoted"\nNOTION_CONFIGURATION_DATABASEID=file-database\n'
   );
+  const overrides = { NOTION_TOKEN: undefined, NOTION_CONFIGURATION_DATABASEID: undefined };
 
-  const result = evaluateEnv(
-    { NOTION_TOKEN: undefined, NOTION_CONFIGURATION_DATABASEID: undefined },
-    {
-      cwd,
-      code: `const { env } = require(${JSON.stringify(envModule)}); console.log(JSON.stringify({ discordToken: env.DISCORD_BOT_TOKEN, notionToken: env.NOTION_TOKEN, databaseId: env.NOTION_CONFIGURATION_DATABASEID }));`,
-    }
-  );
+  // テストやプレビューに、手元の .env の認証情報が入らない。
+  const ignored = evaluateEnv(overrides, { cwd });
+  assert.equal(ignored.status, 1);
+  assert.match(ignored.stderr, /NOTION_TOKEN/);
 
+  const result = evaluateEnv(overrides, {
+    cwd,
+    nodeOptions: ['--env-file-if-exists=.env'],
+    code: `const { env } = require(${JSON.stringify(envModule)}); console.log(JSON.stringify({ discordToken: env.DISCORD_BOT_TOKEN, notionToken: env.NOTION_TOKEN, databaseId: env.NOTION_CONFIGURATION_DATABASEID }));`,
+  });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), {
     discordToken: 'test-only-token',
     notionToken: 'file-token # quoted',
     databaseId: 'file-database',
   });
+  const { scripts } = require('../package.json');
+  assert.match(scripts.start, /--env-file-if-exists=\.env /);
+  assert.match(scripts['start:dev'], /--env-file=\.env /);
 });
 
 test('keeps the admin console disabled without requiring admin credentials', () => {
@@ -123,4 +129,20 @@ test('starts without a trusted proxy source and never stops on an invalid one', 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).value, expected);
   }
+});
+
+test('the container always starts in production mode', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'glineze-env-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(path.join(cwd, '.env'), 'NODE_ENV=development\n');
+  const command = JSON.parse(readFileSync('Dockerfile', 'utf8').match(/^CMD (.+)$/m)[1]);
+  assert.equal(command.pop(), 'dist/app.js');
+
+  const [file, ...args] = [...command, '-p', 'process.env.NODE_ENV'];
+  const result = spawnSync(file, args, {
+    cwd,
+    env: { PATH: globalThis.process.env.PATH, NODE_ENV: 'development' },
+    encoding: 'utf8',
+  });
+  assert.equal(result.stdout.trim(), 'production', result.stderr);
 });

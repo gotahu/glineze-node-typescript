@@ -11,6 +11,7 @@ import {
   getStringPropertyValue,
 } from '../../utils/notionUtils';
 import { logger } from '../../utils/logger';
+import { PRACTICE_PLACEHOLDERS, PracticePlaceholder } from '../messagePlaceholders';
 
 export const PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY = 'practice_announcement_template_page_id';
 
@@ -38,27 +39,9 @@ const MAX_TEMPLATE_LENGTH = 20_000;
 const MAX_RENDERED_MESSAGE_LENGTH = 2_000;
 const PLACEHOLDER_PATTERN = /{{\s*([A-Za-z][A-Za-z0-9]*)\s*}}/g;
 
-export const AVAILABLE_PLACEHOLDERS = [
-  'accessText',
-  'dateLabel',
-  'notionUrl',
-  'pageId',
-  'placeNames',
-  'placeText',
-  'programText',
-  'publicityNotice',
-  'publicityText',
-  'room',
-  'teachersNotice',
-  'teachersText',
-  'timeText',
-  'title',
-  'ttText',
-] as const;
+export type PracticeTemplateContext = Record<PracticePlaceholder, string>;
 
-export type PracticeTemplateContext = Record<(typeof AVAILABLE_PLACEHOLDERS)[number], string>;
-
-const ALLOWED_PLACEHOLDERS = new Set<string>(AVAILABLE_PLACEHOLDERS);
+const ALLOWED_PLACEHOLDERS: ReadonlySet<string> = new Set(Object.keys(PRACTICE_PLACEHOLDERS));
 
 export type PracticeTemplateReloadResult = {
   source: 'builtin' | 'notion';

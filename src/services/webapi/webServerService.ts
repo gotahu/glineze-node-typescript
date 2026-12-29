@@ -20,12 +20,14 @@ import { AdminRouterOptions, createAdminRouter } from '../admin/adminRouter';
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAILY_STATS_RETENTION_DAYS = 14;
+const FORCE_CLOSE_DELAY_MS = 2_000;
 
 export class WebServerService {
   private readonly app: Express;
   private readonly notionAutomation?: NotionAutomationService;
   private readonly notionWebhookSecurity?: NotionWebhookSecurity;
   private server?: Server;
+  private closeAdmin?: () => void;
 
   private readonly requestStats = {
     total: 0,
@@ -186,13 +188,12 @@ export class WebServerService {
     }
 
     if (this.options.admin) {
-      this.app.use(
-        '/admin',
-        createAdminRouter({
-          ...this.options.admin,
-          dashboard: () => this.getStatusSnapshot(),
-        })
-      );
+      const admin = createAdminRouter({
+        ...this.options.admin,
+        dashboard: () => this.getStatusSnapshot(),
+      });
+      this.closeAdmin = admin.close;
+      this.app.use('/admin', admin.router);
     }
 
     this.app.use((_req, res) => {
@@ -232,7 +233,12 @@ export class WebServerService {
     logger.info('Glineze API サーバーの起動を試みます……');
 
     const port = config.app.port;
-    this.server = this.app.listen(port, () => {
+    this.server = this.app.listen(port, (error) => {
+      // Express 5 は、ポートが使用中のときなどもこの関数を呼ぶ。
+      if (error) {
+        logger.error(`ポート ${port} で API サーバーを起動できませんでした: ${error}`, { error });
+        return;
+      }
       logger.info(`Glineze API サーバーがポート ${port} で起動しました`);
     });
 
@@ -241,14 +247,23 @@ export class WebServerService {
     this.server.keepAliveTimeout = 5_000;
   }
 
+  /** 新しい接続の受付をやめ、処理中のリクエストが終わるのを待つ。長引く接続は切断する。 */
   public async stop(): Promise<void> {
-    if (!this.server) return;
-
+    this.closeAdmin?.();
     const server = this.server;
     this.server = undefined;
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+    if (!server) return;
+
+    // 応答を終えて再利用を待つだけの接続と、終わらない処理のために、停止を待たせない。
+    const idleTimer = setInterval(() => server.closeIdleConnections(), 100);
+    const forceTimer = setTimeout(() => server.closeAllConnections(), FORCE_CLOSE_DELAY_MS);
+    try {
+      // close が失敗するのは、ポートを使えず起動できていなかったときだけ。
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    } finally {
+      clearInterval(idleTimer);
+      clearTimeout(forceTimer);
+    }
   }
 
   private isMonitoringRequest(req: Request): boolean {

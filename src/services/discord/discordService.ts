@@ -10,7 +10,7 @@ import { logRelayAvailability } from './functions/RelayFunction';
 import { MessageHandler } from './messageHandler';
 import { SesameDiscordService } from './sesameDiscordService';
 import { handleThreadMembersUpdate } from './threadMember';
-import { handleConfigAutocomplete, handleSlashCommand, slashCommandData } from './slashCommands';
+import { handleAutocomplete, handleSlashCommand, slashCommandData } from './slashCommands';
 import {
   handleReminderButton,
   handleReminderModal,
@@ -116,7 +116,7 @@ export class DiscordService {
       .on(Events.InteractionCreate, async (interaction) => {
         try {
           if (interaction.isAutocomplete()) {
-            if (interaction.commandName === 'config') await handleConfigAutocomplete(interaction);
+            await handleAutocomplete(interaction);
             return;
           }
           if (interaction.isButton()) {

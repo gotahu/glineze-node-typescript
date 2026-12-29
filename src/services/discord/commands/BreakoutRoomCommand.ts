@@ -1,55 +1,73 @@
-// ba create 10
-// ba remove
-// ba random
-
-import { Message } from 'discord.js';
+import { SlashCommandBuilder } from 'discord.js';
 import {
   createBreakoutRooms,
-  removeBreakoutRooms,
   randomBreakoutRooms,
+  removeBreakoutRooms,
 } from '../functions/BreakoutRoomFunctions';
+import { COMMAND_DONE, SlashCommand, SlashCommandContext } from './slashCommand';
 
-export async function handleBreakoutRoomCommand(message: Message, args: string[]) {
-  if (!message.guild) {
+export const breakoutRoomCommand: SlashCommand = {
+  data: new SlashCommandBuilder()
+    .setName('breakout')
+    .setDescription('ブレイクアウトルームを作成・削除・割り当てします')
+    .addSubcommand((command) =>
+      command
+        .setName('create')
+        .setDescription('指定数のブレイクアウトルームを作成します')
+        .addIntegerOption((option) =>
+          option
+            .setName('count')
+            .setDescription('作成する部屋数')
+            .setRequired(true)
+            .setMinValue(1)
+            .setMaxValue(50)
+        )
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('remove')
+        .setDescription('すべてのブレイクアウトルームを削除します')
+        .addBooleanOption((option) =>
+          option.setName('confirm').setDescription('削除を確認する場合はオン').setRequired(true)
+        )
+    )
+    .addSubcommand((command) =>
+      command
+        .setName('random')
+        .setDescription('参加中のメンバーを各ルームへランダムに移動します')
+        .addBooleanOption((option) =>
+          option
+            .setName('confirm')
+            .setDescription('メンバー移動を確認する場合はオン')
+            .setRequired(true)
+        )
+    ),
+  access: 'admin',
+  visibility: 'public',
+  execute: executeBreakout,
+};
+
+async function executeBreakout({ interaction, reply }: SlashCommandContext): Promise<void> {
+  const { guild, options, user } = interaction;
+  if (!guild) throw new Error('サーバーを取得できませんでした。');
+
+  const subcommand = options.getSubcommand();
+  if (subcommand === 'create') {
+    await createBreakoutRooms(guild, options.getInteger('count', true));
+    await reply(COMMAND_DONE);
     return;
   }
-  if (args.length < 1) {
-    await message.reply({ content: '引数が不足しています' });
+
+  if (!options.getBoolean('confirm', true)) {
+    await reply('実行するには `confirm` をオンにしてください。');
     return;
   }
-  const subCommand = args[0];
-  if (subCommand === 'create') {
-    if (args.length < 2) {
-      await message.reply({ content: '引数が不足しています' });
-      return;
-    }
-    const number = parseInt(args[1]);
-    if (isNaN(number)) {
-      await message.reply({ content: '引数が不正です' });
-      return;
-    }
-    await createBreakoutRooms(message.guild, number);
-    return;
-  } else if (subCommand === 'remove') {
-    if (args[1] !== 'confirm') {
-      await message.reply({
-        content: 'すべてのブレイクアウトルームを削除するには確認が必要です',
-      });
-      return;
-    }
-    const failedCount = await removeBreakoutRooms(message.guild);
-    if (failedCount > 0) {
-      await message.reply(`ブレイクアウトルーム ${failedCount} 件を削除できませんでした`);
-    }
-    return;
-  } else if (subCommand === 'random') {
-    if (args.length !== 2 || args[1] !== 'confirm') {
-      await message.reply({
-        content: 'メンバーを移動するには確認が必要です',
-      });
-      return;
-    }
-    await randomBreakoutRooms(message);
+  if (subcommand === 'random') {
+    await reply(await randomBreakoutRooms(guild, user.id));
     return;
   }
+  const failedCount = await removeBreakoutRooms(guild);
+  await reply(
+    failedCount > 0 ? `ブレイクアウトルーム ${failedCount} 件を削除できませんでした` : COMMAND_DONE
+  );
 }

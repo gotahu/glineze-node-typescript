@@ -44,3 +44,20 @@ test('serves health and status data and stops the listening server', async (t) =
   await webServer.stop();
   assert.equal(webServer.server, undefined);
 });
+
+test('reports a port that is already in use and can still be stopped', async (t) => {
+  const { config } = require('../dist/config.js');
+  const { logger } = require('../dist/utils/logger.js');
+  const first = new WebServerService(createServices());
+  t.after(async () => first.stop());
+  if (!first.server.listening) await once(first.server, 'listening');
+  t.mock.property(config.app, 'port', first.server.address().port);
+  const reported = new Promise((resolve) =>
+    t.mock.method(logger, 'error', async (m) => resolve(m))
+  );
+
+  const second = new WebServerService(createServices());
+
+  assert.match(await reported, /起動できませんでした.*EADDRINUSE/);
+  await second.stop();
+});

@@ -2,13 +2,11 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { Collection } = require('discord.js');
-const {
-  handleBreakoutRoomCommand,
-} = require('../dist/services/discord/commands/BreakoutRoomCommand.js');
+const { breakoutRoomCommand } = require('../dist/services/discord/commands/BreakoutRoomCommand.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
-function makeMessage() {
+function makeContext(confirm = true) {
   const moves = [];
-  const replies = [];
   const breakoutRoom = {
     id: 'breakout-room',
     name: 'BR-1',
@@ -39,40 +37,31 @@ function makeMessage() {
     ],
   ]);
   const voiceChannel = { members: voiceMembers };
-  const member = { id: 'caller' };
   const channels = new Collection([['breakout-room', breakoutRoom]]);
 
+  const guild = {
+    channels: { cache: channels },
+    voiceStates: { cache: new Map([['caller', { channel: voiceChannel }]]) },
+  };
   return {
-    message: {
-      guild: {
-        channels: { cache: channels },
-        voiceStates: { cache: new Map([['caller', { channel: voiceChannel }]]) },
-      },
-      member,
-      reply: async (reply) => {
-        replies.push(reply);
-      },
-    },
+    context: createCommandContext({ subcommand: 'random', options: { confirm }, guild }),
     moves,
-    replies,
   };
 }
 
-test('requires exact confirmation before moving members', async () => {
-  for (const args of [['random'], ['random', 'Confirm'], ['random', 'confirm', 'extra']]) {
-    const { message, moves, replies } = makeMessage();
+test('requires confirmation before moving members', async () => {
+  const { context, moves } = makeContext(false);
 
-    await handleBreakoutRoomCommand(message, args);
+  await breakoutRoomCommand.execute(context);
 
-    assert.deepEqual(moves, []);
-    assert.deepEqual(replies, [{ content: 'メンバーを移動するには確認が必要です' }]);
-  }
+  assert.deepEqual(moves, []);
+  assert.deepEqual(context.replies, ['実行するには `confirm` をオンにしてください。']);
 });
 
 test('moves members after confirmation', async () => {
-  const { message, moves, replies } = makeMessage();
+  const { context, moves } = makeContext();
 
-  await handleBreakoutRoomCommand(message, ['random', 'confirm']);
+  await breakoutRoomCommand.execute(context);
 
   assert.deepEqual(
     moves.toSorted(),
@@ -81,21 +70,21 @@ test('moves members after confirmation', async () => {
       ['member-2', 'breakout-room'],
     ].toSorted()
   );
-  assert.deepEqual(replies, ['メンバーをランダムにブレイクアウトルームに分配しました']);
+  assert.deepEqual(context.replies, ['メンバーをランダムにブレイクアウトルームに分配しました']);
 });
 
 test('waits for the moves and reports members that could not be moved', async () => {
-  const { message, moves, replies } = makeMessage();
-  const members = message.guild.voiceStates.cache.get('caller').channel.members;
+  const { context, moves } = makeContext();
+  const members = context.interaction.guild.voiceStates.cache.get('caller').channel.members;
   members.get('member-1').voice.setChannel = async () => {
     await new Promise((resolve) => globalThis.setImmediate(resolve));
     throw new Error('Missing Permissions');
   };
 
-  await handleBreakoutRoomCommand(message, ['random', 'confirm']);
+  await breakoutRoomCommand.execute(context);
 
   assert.deepEqual(moves, [['member-2', 'breakout-room']]);
-  assert.deepEqual(replies, [
+  assert.deepEqual(context.replies, [
     'メンバー 2 人のうち 1 人を、ブレイクアウトルームへ移動できませんでした',
   ]);
 });

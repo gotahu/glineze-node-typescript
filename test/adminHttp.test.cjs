@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const { readFileSync } = require('node:fs');
 const test = require('node:test');
 
 globalThis.process.env.ADMIN_ENABLED = 'true';
@@ -219,8 +220,7 @@ test('protects admin pages and exchanges a clean login URL for a secure session'
   assert.match(dashboard.headers.get('content-security-policy'), /upgrade-insecure-requests/);
   const dashboardHtml = await dashboard.text();
   assert.match(dashboardHtml, /稼働状況/);
-  assert.match(dashboardHtml, /src="\/admin\/assets\/htmx\.min\.js" defer/);
-  assert.match(dashboardHtml, /src="\/admin\/assets\/admin\.js\?v=[^"]+" defer/);
+  assert.match(dashboardHtml, /src="\/admin\/assets\/admin\.js" defer/);
   assert.match(dashboardHtml, /href="\/admin\/settings"/);
   assert.doesNotMatch(dashboardHtml, /href="\/admin\/settings\/countdown"/);
 
@@ -228,36 +228,12 @@ test('protects admin pages and exchanges a clean login URL for a secure session'
   assert.equal(clientScript.status, 200);
   assert.match(clientScript.headers.get('content-type'), /javascript/);
   assert.equal(clientScript.headers.get('cache-control'), 'no-store');
-  const clientScriptText = await clientScript.text();
-  assert.doesNotThrow(() => new Function(clientScriptText));
-  assert.match(clientScriptText, /addEventListener\('submit'/);
-  assert.match(clientScriptText, /const scrollPosition = window\.scrollY/);
-  assert.match(clientScriptText, /function restoreScrollPosition\(scrollPosition\)/);
-  assert.match(clientScriptText, /function setFieldEditing\(row, enabled/);
-  assert.match(clientScriptText, /function updateSaveDock\(form\)/);
-  assert.match(clientScriptText, /function resetSettingsForm\(form\)/);
-  assert.match(clientScriptText, /function extractNotionDatabaseId\(value\)/);
-  assert.match(clientScriptText, /function normalizeNotionDatabaseField\(field\)/);
-  assert.match(clientScriptText, /function setSubmitterBusy\(submitter, busy\)/);
-  assert.match(clientScriptText, /label\.textContent = busy \? '保存中…' : '変更を保存'/);
-  assert.match(clientScriptText, /function validateNotifyDays\(field\)/);
-  assert.match(clientScriptText, /field\.setCustomValidity\(valid \? '' : notifyDaysError\)/);
-  assert.match(clientScriptText, /warning\.className = 'invalid-placeholder'/);
-  assert.match(clientScriptText, /warning\.title = '未対応のプレースホルダー'/);
-  assert.match(clientScriptText, /function moveToSection\(url, historyMode = 'push'\)/);
-  assert.match(clientScriptText, /document\.readyState === 'loading'/);
-  assert.match(clientScriptText, /document\.addEventListener\('DOMContentLoaded', boot/);
-  assert.match(clientScriptText, /event\.preventDefault\(\);\s*resetSettingsForm\(event\.target\)/);
-  assert.match(clientScriptText, /submitter\?\.hasAttribute\('hx-post'\)/);
-  assert.doesNotMatch(clientScriptText, /applyChannelVerificationResult/);
-  assert.match(clientScriptText, /scrollingElement\.scrollTop = scrollPosition/);
-  assert.match(clientScriptText, /window\.requestAnimationFrame/);
-
-  const htmxScript = await globalThis.fetch(`${origin}/admin/assets/htmx.min.js`);
-  assert.equal(htmxScript.status, 200);
-  assert.match(htmxScript.headers.get('content-type'), /javascript/);
-  const htmxScriptText = await htmxScript.text();
-  assert.doesNotThrow(() => new Function(htmxScriptText));
+  // 画面の動作は test/browser で確かめる。
+  assert.equal(
+    await clientScript.text(),
+    readFileSync('src/services/admin/assets/admin.js', 'utf8'),
+    'the build should ship the linted source file'
+  );
 
   const adminStyles = await globalThis.fetch(`${origin}/admin/assets/admin.css`);
   assert.equal(adminStyles.status, 200);
@@ -397,26 +373,18 @@ test('shows every setting on one page and verifies Discord and Notion destinatio
   assert.match(html, /data-insert-placeholder="{{dateLabel}}"/);
   assert.match(html, /data-preview-kind="practice"/);
   assert.match(html, /data-preview-kind="countdown"/);
-  assert.match(html, /data-valid-placeholders="title,days"/);
+  assert.match(html, /data-preview-values="{&quot;title&quot;:/);
   assert.match(html, /data-validate-notify-days/);
   assert.match(html, /data-client-validation-for="countdown_notify_days"/);
-  assert.match(html, /data-valid-placeholders="accessText,dateLabel,/);
+  assert.match(html, /data-preview-values="{&quot;accessText&quot;:/);
   assert.match(html, /data-insert-placeholder="{{teachersText}}"/);
   assert.doesNotMatch(html, /class="placeholder-menu"/);
   assert.match(html, /未保存の変更があります/);
   assert.match(html, /data-save-dock hidden/);
   assert.match(html, /data-save-button/);
   assert.match(html, /class="button-spinner"/);
-  assert.match(
-    html,
-    /name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true}'/
-  );
-  assert.match(html, /hx-post="\/admin\/actions\/verify-channel"/);
-  assert.match(html, /hx-include="#settings-form"/);
-  assert.match(html, /hx-target="#setting-feedback-practice_remind_threadid"/);
-  assert.match(html, /hx-select="#setting-feedback-practice_remind_threadid"/);
-  assert.match(html, /hx-post="\/admin\/actions\/verify-notion-database"/);
-  assert.match(html, /hx-target="#setting-feedback-practice_databaseid"/);
+  assert.match(html, /formaction="\/admin\/actions\/verify-channel"/);
+  assert.match(html, /formaction="\/admin\/actions\/verify-notion-database"/);
   assert.match(html, /data-notion-database-id/);
 
   const csrf = extractCsrf(html);
@@ -448,12 +416,11 @@ test('shows every setting on one page and verifies Discord and Notion destinatio
   assert.match(await verifiedNotion.text(), /確認できました: 練習データベース/);
   assert.deepEqual(notionDatabaseFetches, ['11111111111111111111111111111111']);
 
-  const invalidHtmxRequest = await globalThis.fetch(`${origin}/admin/actions/verify-channel`, {
+  const invalidChannel = await globalThis.fetch(`${origin}/admin/actions/verify-channel`, {
     method: 'POST',
     headers: {
       cookie,
       'content-type': 'application/x-www-form-urlencoded',
-      'HX-Request': 'true',
     },
     body: new globalThis.URLSearchParams({
       _csrf: csrf,
@@ -461,8 +428,8 @@ test('shows every setting on one page and verifies Discord and Notion destinatio
       practice_remind_threadid: 'invalid',
     }),
   });
-  assert.equal(invalidHtmxRequest.status, 200);
-  assert.match(await invalidHtmxRequest.text(), /Discord ID は15〜22桁の数字で入力してください。/);
+  assert.equal(invalidChannel.status, 400);
+  assert.match(await invalidChannel.text(), /Discord ID は15〜22桁の数字で入力してください。/);
 
   const saveCsrf = extractCsrf(verifiedHtml);
   const saveBody = new globalThis.URLSearchParams({

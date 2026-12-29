@@ -10,7 +10,6 @@ import {
 import type { Client } from '@notionhq/client';
 import { env } from '../../env';
 import {
-  AVAILABLE_PLACEHOLDERS,
   PRACTICE_TEMPLATE_PAGE_ID_CONFIG_KEY,
   PracticeTemplatePageChangedError,
   PracticeTemplateReloadResult,
@@ -100,8 +99,9 @@ export class AdminConsoleService {
     return this.configs.getDefinitions(category).map(([key, definition]) => {
       const currentValue =
         key === 'sesame_enabled'
-          ? (this.configs.getAll().get(key) ??
-            String(this.runtime.sesame?.isEnabled?.() ?? env.SESAME_ENABLED))
+          ? // 未保存なら、SesameService が従う環境変数の値を見せる。設定不足で止まっている状態を
+            // 「無効」と見せると、ほかの項目を保存したときに意図せず有効になる。
+            (this.configs.getOptional(key) ?? String(env.SESAME_ENABLED))
           : (this.configs.getAll().get(key) ?? '');
       const secret = 'secret' in definition && Boolean(definition.secret);
       return {
@@ -263,7 +263,6 @@ export class AdminConsoleService {
     return {
       status: service.getStatus(),
       preview: service.getTemplatePreview(),
-      placeholders: [...AVAILABLE_PLACEHOLDERS],
     };
   }
 

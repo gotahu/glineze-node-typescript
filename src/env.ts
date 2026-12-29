@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import dotenv from 'dotenv';
 
-dotenv.config();
+// .env は npm start と npm run dev が Node.js の --env-file で読み込む。ここで読むと、
+// テストやプレビューにまで手元の認証情報が入ってしまう。
 
 const booleanEnvironmentVariable = z
   .enum(['true', 'false'])

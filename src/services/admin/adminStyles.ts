@@ -177,6 +177,7 @@ section[tabindex='-1']:focus, main[tabindex='-1']:focus { outline: none; box-sha
 .setting-copy label { display: block; font-weight: 700; }
 .setting-copy small { display: block; margin-top: 8px; color: var(--admin-muted); }
 .requirement { display: inline-block; margin-left: 8px; color: var(--admin-danger); font-size: 14px; font-weight: 400; }
+.requirement.optional { color: var(--admin-muted); }
 .setting-control { min-width: 0; }
 .control-line { display: flex; align-items: flex-start; gap: 12px; }
 .setting-control input:not([type='checkbox']), .setting-control textarea, .setting-control select {
