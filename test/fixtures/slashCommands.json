@@ -1,0 +1,484 @@
+{
+  "data": [
+    {
+      "options": [],
+      "name": "remind",
+      "description": "日時を指定してチャンネルまたはスレッドへリマインドします",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "list",
+          "description": "設定キーと現在値の一覧を表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "get",
+          "description": "指定した設定の現在値を表示します",
+          "options": [
+            {
+              "autocomplete": true,
+              "type": 3,
+              "name": "key",
+              "description": "確認する設定キー",
+              "required": true
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "name": "set",
+          "description": "設定値を変更し、Notion に保存します",
+          "options": [
+            {
+              "autocomplete": true,
+              "type": 3,
+              "name": "key",
+              "description": "変更する設定キー",
+              "required": true
+            },
+            {
+              "type": 3,
+              "name": "value",
+              "description": "新しい設定値",
+              "required": true,
+              "max_length": 2000
+            }
+          ]
+        }
+      ],
+      "name": "config",
+      "description": "Bot の設定を確認・変更します（運営・事務・技術ロール専用）",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "info",
+          "description": "全設定と残り日数を表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "send",
+          "description": "現在のカウントダウン通知を送信します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "days",
+          "description": "イベントまでの残り日数を表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "date",
+          "description": "イベントの日付を表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "message",
+          "description": "通知メッセージのひな形を表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "title",
+          "description": "イベントのタイトルを表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "channel",
+          "description": "通知先チャンネルを表示します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "setup",
+          "description": "イベント情報をまとめて設定します",
+          "options": [
+            {
+              "type": 3,
+              "name": "date",
+              "description": "開催日（例: 2026-12-20）",
+              "required": true,
+              "max_length": 10,
+              "min_length": 10
+            },
+            {
+              "type": 3,
+              "name": "title",
+              "description": "イベント名（例: 第10回定期演奏会）",
+              "required": true,
+              "max_length": 100
+            },
+            {
+              "channel_types": [0, 5, 11, 12],
+              "name": "channel",
+              "description": "カウントダウン通知の送信先（省略時は変更しません）",
+              "required": false,
+              "type": 7
+            },
+            {
+              "type": 3,
+              "name": "notify-days",
+              "description": "通知する残り日数（例: 30,14,7,3,1,0）",
+              "required": false,
+              "max_length": 100
+            },
+            {
+              "type": 3,
+              "name": "message",
+              "description": "通知文。{title} と {days} が使えます（省略時は変更しません）",
+              "required": false,
+              "max_length": 1000
+            }
+          ]
+        }
+      ],
+      "name": "countdown",
+      "description": "カウントダウンの情報確認や通知送信を行います",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "setup",
+          "description": "練習連絡と場所取り通知の送信先をまとめて設定します",
+          "options": [
+            {
+              "channel_types": [0, 5, 11, 12],
+              "name": "practice-channel",
+              "description": "毎日17時の練習連絡を送るチャンネルまたはスレッド",
+              "required": true,
+              "type": 7
+            },
+            {
+              "channel_types": [0, 5, 11, 12],
+              "name": "place-channel",
+              "description": "毎日8時の場所取り通知を送るチャンネルまたはスレッド",
+              "required": true,
+              "type": 7
+            }
+          ]
+        }
+      ],
+      "name": "reminders",
+      "description": "練習連絡と場所取り通知の送信先を設定します",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "create",
+          "description": "指定数のブレイクアウトルームを作成します",
+          "options": [
+            {
+              "max_value": 50,
+              "min_value": 1,
+              "type": 4,
+              "name": "count",
+              "description": "作成する部屋数",
+              "required": true
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "name": "remove",
+          "description": "すべてのブレイクアウトルームを削除します",
+          "options": [
+            {
+              "name": "confirm",
+              "description": "削除を確認する場合はオン",
+              "required": true,
+              "type": 5
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "name": "random",
+          "description": "参加中のメンバーを各ルームへランダムに移動します",
+          "options": [
+            {
+              "name": "confirm",
+              "description": "メンバー移動を確認する場合はオン",
+              "required": true,
+              "type": 5
+            }
+          ]
+        }
+      ],
+      "name": "breakout",
+      "description": "ブレイクアウトルームを作成・削除・割り当てします",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "name": "channel",
+          "description": "削除するチャンネル",
+          "required": true,
+          "type": 7
+        },
+        {
+          "name": "confirm",
+          "description": "削除を確認する場合はオン",
+          "required": true,
+          "type": 5
+        }
+      ],
+      "name": "delete-channel",
+      "description": "指定したチャンネルを削除します",
+      "type": 1
+    },
+    {
+      "options": [],
+      "name": "reload",
+      "description": "Notion から Bot 設定を再読み込みします",
+      "type": 1
+    },
+    {
+      "options": [],
+      "name": "sesame",
+      "description": "Sesame の現在の施錠状態を表示します",
+      "type": 1
+    },
+    {
+      "options": [],
+      "name": "version",
+      "description": "稼働中の Bot バージョンを表示します",
+      "type": 1
+    },
+    {
+      "options": [],
+      "name": "update-bot-profile",
+      "description": "カウントダウンに合わせて Bot のプロフィールを更新します",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "preview",
+          "description": "指定日数後の練習データでテンプレートをプレビューします",
+          "options": [
+            {
+              "max_value": 30,
+              "min_value": 0,
+              "type": 4,
+              "name": "days",
+              "description": "今日からの日数（省略時は翌日）",
+              "required": false
+            }
+          ]
+        },
+        {
+          "type": 1,
+          "name": "reload",
+          "description": "Notionから検証済みテンプレートを再読み込みします",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "status",
+          "description": "現在使用中のテンプレート取得元を表示します",
+          "options": []
+        }
+      ],
+      "name": "practice-template",
+      "description": "練習連絡テンプレートの確認・再読み込みを行います",
+      "type": 1
+    },
+    {
+      "options": [
+        {
+          "type": 1,
+          "name": "current",
+          "description": "実行中のチャンネルへ送信します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "configured",
+          "description": "設定されているチャンネルへ送信します",
+          "options": []
+        },
+        {
+          "type": 1,
+          "name": "channel",
+          "description": "指定したチャンネルへ送信します",
+          "options": [
+            {
+              "channel_types": [0, 5, 11, 12],
+              "name": "destination",
+              "description": "練習連絡の送信先チャンネルまたはスレッド",
+              "required": true,
+              "type": 7
+            }
+          ]
+        }
+      ],
+      "name": "practice-notify",
+      "description": "翌日の練習連絡を送信します",
+      "type": 1
+    },
+    {
+      "options": [],
+      "name": "practice-remind",
+      "description": "このチャンネルへ場所取りのリマインドを送信します",
+      "type": 1
+    }
+  ],
+  "access": {
+    "remind": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/allowed",
+      "dm": "ephemeral/rejected"
+    },
+    "config list": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "config get": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "config set": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown info": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown send": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown days": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown date": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown message": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown title": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown channel": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "countdown setup": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "reminders setup": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "breakout create": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "breakout remove": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "breakout random": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "delete-channel": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "reload": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "sesame": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "version": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "update-bot-profile": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-template preview": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-template reload": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-template status": {
+      "admin": "ephemeral/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-notify current": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-notify configured": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-notify channel": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    },
+    "practice-remind": {
+      "admin": "public/allowed",
+      "member": "ephemeral/rejected",
+      "dm": "ephemeral/rejected"
+    }
+  }
+}

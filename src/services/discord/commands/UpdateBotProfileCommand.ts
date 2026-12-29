@@ -1,24 +1,18 @@
-import { Message } from 'discord.js';
-import { Services } from '../../../types/types';
+import { SlashCommandBuilder } from 'discord.js';
 import { updateBotProfile } from '../functions/CountdownFunctions';
+import { SlashCommand } from './slashCommand';
 
-export async function handleUpdateBotProfileCommand(
-  message: Message,
-  args: string[],
-  services: Services
-) {
-  const { discord } = services;
-
-  if (!discord) {
-    await message.reply('Discord service not available');
-    return;
-  }
-
-  const updated = updateBotProfile(discord);
-
-  await message.reply(
-    updated
-      ? 'BOTプロフィールを更新しました'
-      : 'カウントダウンのタイトルまたは日付が未設定のため、BOTプロフィールは更新していません'
-  );
-}
+export const updateBotProfileCommand: SlashCommand = {
+  data: new SlashCommandBuilder()
+    .setName('update-bot-profile')
+    .setDescription('カウントダウンに合わせて Bot のプロフィールを更新します'),
+  access: 'admin',
+  visibility: 'ephemeral',
+  async execute({ services, reply }) {
+    await reply(
+      updateBotProfile(services.discord)
+        ? 'BOTプロフィールを更新しました'
+        : 'カウントダウンのタイトルまたは日付が未設定のため、BOTプロフィールは更新していません'
+    );
+  },
+};

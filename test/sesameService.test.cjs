@@ -5,8 +5,9 @@ const axios = require('axios');
 const { config } = require('../dist/config.js');
 const { SesameService } = require('../dist/services/sesame/sesameService.js');
 const { SesameLockStatus } = require('../dist/types/types.js');
-const { handleSesameStatusCommand } = require('../dist/services/discord/commands/SesameCommand.js');
+const { sesameCommand } = require('../dist/services/discord/commands/SesameCommand.js');
 const { logger } = require('../dist/utils/logger.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
 const SETTINGS = {
   sesame_enabled: 'true',
@@ -81,8 +82,6 @@ test('keeps the whole API path with or without a trailing slash and sets a time 
 
 test('/sesame shows the time in Japan and hides internal errors', async (t) => {
   t.mock.method(logger, 'error', async () => {});
-  const replies = [];
-  const message = { reply: async (content) => replies.push(content) };
   let status = { lockStatus: 1, timestamp: new Date('2026-12-28T15:30:00.000Z') };
   const sesame = {
     isEnabled: () => true,
@@ -93,11 +92,13 @@ test('/sesame shows the time in Japan and hides internal errors', async (t) => {
     },
   };
 
-  await handleSesameStatusCommand(message, [], { sesame });
+  const context = createCommandContext({ services: { sesame } });
+  const { replies } = context;
+  await sesameCommand.execute(context);
   status = { lockStatus: 3, timestamp: new Date(0) };
-  await handleSesameStatusCommand(message, [], { sesame });
+  await sesameCommand.execute(context);
   status = undefined;
-  await handleSesameStatusCommand(message, [], { sesame });
+  await sesameCommand.execute(context);
 
   assert.match(replies[0], /2026-12-29 00:30:00/);
   assert.match(replies[1], /不明/);

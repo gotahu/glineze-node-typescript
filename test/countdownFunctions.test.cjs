@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { config } = require('../dist/config.js');
+const { config, configService } = require('../dist/config.js');
 const {
   calculateDiffBetweenTodayAndEventDate,
   forceSendCountdownMessage,
@@ -9,7 +9,11 @@ const {
   renderCountdownMessage,
   updateBotProfile,
 } = require('../dist/services/discord/functions/CountdownFunctions.js');
-const { handleCountdownCommand } = require('../dist/services/discord/commands/CountdownCommand.js');
+const { countdownCommand } = require('../dist/services/discord/commands/CountdownCommand.js');
+const {
+  updateBotProfileCommand,
+} = require('../dist/services/discord/commands/UpdateBotProfileCommand.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
 function jstDateString(daysFromToday) {
   return new Date(Date.now() + 9 * 60 * 60 * 1000 + daysFromToday * 24 * 60 * 60 * 1000)
@@ -68,7 +72,7 @@ test('formats and sends a forced countdown notification', async (t) => {
   ]);
 });
 
-test('falls back to the general channel when no countdown channel is set', async () => {
+test('falls back to the general channel when no countdown channel is set', async (t) => {
   setCountdownConfig({ countdown_channelid: '' });
   const channels = [];
   await forceSendCountdownMessage({
@@ -76,15 +80,16 @@ test('falls back to the general channel when no countdown channel is set', async
   });
   assert.deepEqual(channels, ['general-channel']);
 
-  const replies = [];
-  const message = { reply: async (content) => replies.push(content) };
-  await handleCountdownCommand(message, ['channel'], {});
+  t.mock.method(configService, 'refresh', async () => {});
+  const channel = createCommandContext({ subcommand: 'channel' });
+  await countdownCommand.execute(channel);
   for (const key of ['discord_general_channelid', 'countdown_message']) {
     config.notionConfigs.delete(key);
   }
-  await handleCountdownCommand(message, [], {});
-  assert.match(replies[0], /general-channel/);
-  assert.match(replies[1], /メッセージ: 未設定\n.*\nチャンネル: 未設定/);
+  const info = createCommandContext({ subcommand: 'info' });
+  await countdownCommand.execute(info);
+  assert.match(channel.replies[0], /general-channel/);
+  assert.match(info.replies[0], /メッセージ: 未設定\n.*\nチャンネル: 未設定/);
 });
 
 test('renders both readable double-brace and legacy countdown placeholders', () => {
@@ -134,4 +139,21 @@ test('skips the bot profile without a countdown but rejects an invalid date', ()
   setCountdownConfig();
   assert.equal(updateBotProfile(discord), true);
   assert.deepEqual(activities, ['テスト演奏会まで 7 日']);
+});
+
+test('/update-bot-profile tells whether the profile was updated', async () => {
+  const activities = [];
+  const services = {
+    discord: { client: { user: { setActivity: (message) => activities.push(message) } } },
+  };
+  const updated = createCommandContext({ services });
+  await updateBotProfileCommand.execute(updated);
+  assert.deepEqual(activities, ['テスト演奏会まで 7 日']);
+  assert.deepEqual(updated.replies, ['BOTプロフィールを更新しました']);
+
+  setCountdownConfig({ countdown_title: '' });
+  const skipped = createCommandContext({ services });
+  await updateBotProfileCommand.execute(skipped);
+  assert.equal(activities.length, 1);
+  assert.match(skipped.replies[0], /未設定のため/);
 });

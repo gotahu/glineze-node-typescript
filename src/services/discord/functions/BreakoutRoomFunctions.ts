@@ -1,11 +1,4 @@
-import {
-  ChannelType,
-  Collection,
-  Guild,
-  GuildMember,
-  Message,
-  VoiceBasedChannel,
-} from 'discord.js';
+import { ChannelType, Collection, Guild, VoiceBasedChannel } from 'discord.js';
 import { logger } from '../../../utils/logger';
 
 async function createBreakoutRooms(guild: Guild, number: number) {
@@ -47,37 +40,24 @@ async function removeBreakoutRooms(guild: Guild): Promise<number> {
 }
 
 /**
- * コマンド実行ユーザーが所属するボイスチャンネルをランダムにブレイクアウトルームに分割する
- * @param channel
+ * コマンドを実行した人と同じボイスチャンネルにいるメンバーを、ブレイクアウトルームへランダムに分ける。
+ * @returns 実行した人へ伝える結果
  */
-async function randomBreakoutRooms(message: Message) {
-  const guild = message.guild;
-  const member = message.member as GuildMember;
-
-  if (!guild || !member) {
-    await message.reply('サーバーまたはユーザーが見つかりません。管理者に連絡してください。');
-    logger.error('Guild or member is not found');
-    return;
-  }
-
+async function randomBreakoutRooms(guild: Guild, userId: string): Promise<string> {
   // ブレイクアウトルームを取得
   const breakoutRooms = guild.channels.cache.filter(
     (channel) => channel.name.startsWith('BR-') && channel.isVoiceBased()
   ) as Collection<string, VoiceBasedChannel>;
 
   if (breakoutRooms.size === 0) {
-    await message.reply('ブレイクアウトルームが未作成です');
     logger.error('Breakout rooms are not found');
-    return;
+    return 'ブレイクアウトルームが未作成です';
   }
 
-  // ユーザーが所属するボイスチャンネルを取得
-  const voiceChannel = await getUserVoiceChannel(guild, member);
-
+  const voiceChannel = guild.voiceStates.cache.get(userId)?.channel;
   if (!voiceChannel) {
-    await message.reply('ボイスチャンネルに参加してから実行してください');
     logger.error('User is not in a voice channel');
-    return;
+    return 'ボイスチャンネルに参加してから実行してください';
   }
 
   // ユーザーが所属するボイスチャンネルに所属するメンバーを取得
@@ -106,27 +86,12 @@ async function randomBreakoutRooms(message: Message) {
   );
   const failedCount = results.filter((moved) => !moved).length;
 
-  await message.reply(
-    failedCount === 0
-      ? 'メンバーをランダムにブレイクアウトルームに分配しました'
-      : `メンバー ${results.length} 人のうち ${failedCount} 人を、ブレイクアウトルームへ移動できませんでした`
-  );
   logger.info(
     `Breakout room distribution finished: ${results.length} members, ${failedCount} failed`
   );
-}
-
-async function getUserVoiceChannel(
-  guild: Guild,
-  member: GuildMember
-): Promise<VoiceBasedChannel | null> {
-  const voiceState = guild.voiceStates.cache.get(member.id);
-
-  if (voiceState?.channel) {
-    return voiceState.channel;
-  } else {
-    return null;
-  }
+  return failedCount === 0
+    ? 'メンバーをランダムにブレイクアウトルームに分配しました'
+    : `メンバー ${results.length} 人のうち ${failedCount} 人を、ブレイクアウトルームへ移動できませんでした`;
 }
 
 export { createBreakoutRooms, removeBreakoutRooms, randomBreakoutRooms };

@@ -10,9 +10,10 @@ const {
 const { ConfigStore } = require('../dist/config/store.js');
 const { CONFIG_DEFINITIONS } = require('../dist/config/definitions.js');
 const { AdminConsoleService } = require('../dist/services/admin/adminConsoleService.js');
-const { handleReloadCommand } = require('../dist/services/discord/commands/ReloadCommand.js');
+const { reloadCommand } = require('../dist/services/discord/commands/ReloadCommand.js');
 const { NotionService } = require('../dist/services/notion/notionService.js');
 const { logger } = require('../dist/utils/logger.js');
+const { createCommandContext } = require('./helpers/commandContext.cjs');
 
 const EFFECTS = ['bot-profile', 'practice-template', 'reminder', 'sesame'];
 
@@ -206,24 +207,25 @@ test('shares a queued refresh and keeps working after a failure', async () => {
 });
 
 test('/reload applies the shared reload and reports the template result', async (t) => {
-  const replies = [];
-  const message = { reply: async (content) => replies.push(content) };
-  const services = {
-    notion: { practiceTemplateService: { getLastReloadResult: () => ({ message: '読込済み' }) } },
-  };
+  const context = createCommandContext({
+    services: {
+      notion: { practiceTemplateService: { getLastReloadResult: () => ({ message: '読込済み' }) } },
+    },
+  });
+  const { replies } = context;
   let failure;
   const reload = t.mock.method(configService, 'reload', async () => {
     if (failure) throw failure;
   });
   t.mock.method(logger, 'error', async () => {});
 
-  await handleReloadCommand(message, [], services);
+  await reloadCommand.execute(context);
   failure = new ConfigEffectError(['reminder']);
-  await handleReloadCommand(message, [], services);
+  await reloadCommand.execute(context);
   failure = new Error('Notion unavailable');
-  await handleReloadCommand(message, [], services);
+  await reloadCommand.execute(context);
   failure = new ConfigEffectError(['practice-template']);
-  await handleReloadCommand(message, [], services);
+  await reloadCommand.execute(context);
 
   assert.equal(reload.mock.callCount(), 4);
   assert.equal(replies[0], 'config をリロードしました\n読込済み');

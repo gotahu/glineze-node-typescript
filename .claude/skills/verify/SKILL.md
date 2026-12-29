@@ -60,7 +60,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 | ステータスページ・Web API | `src/services/webapi/statusPage.ts`、`webServerService.ts` | `statusPage`、`webServerLifecycle` | `/`、`/api/status`、`/health` |
 | ログイン回数の制限・接続元の判定 | `src/services/webapi/clientAddress.ts` | `loginRateLimit` | 不可（前段のプロキシがない） |
 | Notion Automationのwebhook | `src/services/webapi/notion*` | `notionWebhookSecurity`、`notionAutomationService`、`notionAutomationHttp` | 不可（プレビューでは無効） |
-| Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`breakoutRoom*`、`deleteChannelCommand`、`reload` | 不可 |
+| Discordのコマンド | `src/services/discord/commands/*`、`slashCommands.ts` | `slashCommands`、`slashCommandRegistry`、`breakoutRoom*`、`deleteChannelCommand`、`reload` | 不可 |
 | Discordの補助機能 | `src/services/discord/functions/*`、`threadMember.ts`、`allMembersRole.ts`、`messageHandler.ts`、`discordInteraction.ts`、`sesameDiscordService.ts` | `relayFunction`、`countdownFunctions`、`threadMember`、`allMembersRole`、`discordInteraction`、`sesameDiscordService` | 不可 |
 | 練習連絡 | `src/services/notion/practice*` | `practice`、`practiceTemplate` | 管理画面のテンプレート表示のみ |
 | 集金の照会 | `src/services/notion/shukinService.ts` | `shukinService` | 不可 |
@@ -76,7 +76,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 
 次のモジュールは、テストから直接読み込まれていない。変更したときは、テストを追加するか、未確認として報告する。
 
-- Discordのコマンド: `PracticeCommand`、`ShukinCommand`、`UpdateBotProfileCommand`
+- Discordのコマンド: `PracticeCommand`、`ShukinCommand`
 
 ## 依存パッケージを更新したとき
 
