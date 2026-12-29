@@ -19,8 +19,13 @@ export type AdminRouterOptions = AdminAuthOptions & {
 };
 
 /** 登録の順序に意味がある。アセットだけを認証の前に置き、画面と操作は認証と CSRF の検査の後に置く。 */
-export function createAdminRouter(options: AdminRouterOptions): Router {
+export function createAdminRouter(options: AdminRouterOptions): {
+  router: Router;
+  /** 裏で動くタイマーを止める。Web サーバーを停止するときに呼ぶ。 */
+  close(): void;
+} {
   const router = Router();
+  const auth = createAuthRouter(options);
   router.use(
     helmet({
       contentSecurityPolicy: {
@@ -44,7 +49,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
     next();
   });
   router.use('/assets', createAssetsRouter());
-  router.use(createAuthRouter(options));
+  router.use(auth.router);
 
   router.get('/', (req, res) => {
     const reload = options.consoleService.getConfigReloadStatus();
@@ -73,5 +78,5 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
 
   router.use((_req, res) => sendNotFound(res));
   router.use(handleAdminError);
-  return router;
+  return { router, close: auth.close };
 }

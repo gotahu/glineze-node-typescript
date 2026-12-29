@@ -16,200 +16,212 @@ function patch(t, object, key, value) {
   });
 }
 
-test.beforeEach(() => config.notionConfigs.clear());
+test.beforeEach((t) => {
+  config.notionConfigs.clear();
+  t.mock.method(logger, 'info', async () => {});
+});
 test.after(() => config.notionConfigs.clear());
 
-test('registers countdown and practice jobs once with the documented JST schedules', (t) => {
-  const scheduled = [];
-  let profileUpdates = 0;
+const tick = () => new Promise((resolve) => globalThis.setImmediate(resolve));
+
+/** 起動時に外部へ触れる処理を差し替え、登録された定期処理を名前で取り出せるようにする。 */
+async function startCron(t, { services = {}, loginLinks, nextRun = null } = {}) {
+  const calls = { profile: 0, roles: 0 };
   patch(t, countdownFunctions, 'updateBotProfile', () => {
-    profileUpdates++;
+    calls.profile++;
   });
-  const cron = new CronService({ discord: {} });
-  cron.schedule = (expression, task, options) => scheduled.push({ expression, task, options });
+  patch(t, allMembersRole, 'synchronizeAllMembersRole', async () => {
+    calls.roles++;
+  });
+  const errors = t.mock.method(logger, 'error', async () => {});
+  const jobs = new Map();
+  const destroyed = [];
+  const schedule = (expression, task, options) => {
+    assert.equal(jobs.has(options.name), false, `${options.name} is registered twice`);
+    jobs.set(options.name, { expression, run: task, options });
+    return { getNextRun: () => nextRun, destroy: () => destroyed.push(options.name) };
+  };
+  const cron = new CronService({ discord: { client: {} }, notion: {}, ...services }, loginLinks);
+  await cron.start(schedule);
+  return { calls, cron, destroyed, errors, jobs, schedule };
+}
 
-  cron.startCountdownScheduler();
-  cron.startCountdownScheduler();
-  cron.startNotifyPractice();
-  cron.startNotifyPractice();
-  cron.startRemindBashotori();
-  cron.startRemindBashotori();
+test('registers every job once in JST without overlapping runs', async (t) => {
+  const { calls, cron, jobs, schedule } = await startCron(t, {
+    services: { discord: { client: {}, sesameDiscordService: {} }, sesame: {} },
+    loginLinks: { rotate: async () => {}, setNextRotationAt: () => {} },
+  });
+  await cron.start(schedule);
+  await tick();
 
-  assert.equal(profileUpdates, 1);
+  assert.deepEqual(Object.fromEntries([...jobs].map(([name, job]) => [name, job.expression])), {
+    Botのプロフィール更新: '1 0 * * *',
+    カウントダウン通知: '1 0 * * *',
+    設定の同期: '* * * * *',
+    練習連絡: '0 17 * * *',
+    場所取り通知: '0 8 * * *',
+    リマインダーの配信: '* * * * *',
+    '「全員」ロールの同期': '0 4 * * *',
+    Sesameの状態更新: '*/5 * * * *',
+    管理画面のログインリンク更新: '5 4 * * *',
+  });
+  for (const [name, { options }] of jobs) {
+    assert.deepEqual(options, { name, timezone: 'Asia/Tokyo', noOverlap: true });
+  }
+  assert.deepEqual(calls, { profile: 1, roles: 1 }, 'only these jobs also run at startup');
+});
+
+test('leaves out the jobs of integrations that are not available', async (t) => {
+  const { jobs } = await startCron(t);
+  assert.equal(jobs.size, 7);
+  assert.equal(jobs.has('Sesameの状態更新'), false);
+  assert.equal(jobs.has('管理画面のログインリンク更新'), false);
+});
+
+test('passes the configured destinations to the practice jobs', async (t) => {
+  config.notionConfigs.set('practice_remind_threadid', 'practice-thread');
+  config.notionConfigs.set('bashotori_remind_threadid', 'place-thread');
+  const sent = [];
+  patch(t, practiceFunctions, 'notifyPractice', async (_services, options) => sent.push(options));
+  patch(t, practiceFunctions, 'remindPracticesToChannel', async (_services, id) => sent.push(id));
+  const { errors, jobs } = await startCron(t);
+
+  await jobs.get('練習連絡').run();
+  await jobs.get('場所取り通知').run();
+
+  assert.deepEqual(sent, [{ channelId: 'practice-thread', daysFromToday: 1 }, 'place-thread']);
+  assert.equal(errors.mock.callCount(), 0);
+});
+
+test('uses the reminder service that is current when the job runs', async (t) => {
+  const notion = {};
+  const { errors, jobs } = await startCron(t, { services: { notion } });
+  const reminders = jobs.get('リマインダーの配信');
+  await reminders.run();
+
+  const clients = [];
+  notion.reminderService = { dispatchDue: async (client) => clients.push(client) };
+  await reminders.run();
+
+  assert.equal(clients.length, 1);
+  assert.equal(errors.mock.callCount(), 0);
+});
+
+test('rotates the login link at startup and reports each next rotation', async (t) => {
+  let rotations = 0;
+  const reported = [];
+  const nextRun = new Date('2026-08-08T19:05:00.000Z');
+  const { errors, jobs } = await startCron(t, {
+    nextRun,
+    loginLinks: {
+      rotate: async () => {
+        rotations++;
+        throw new Error('already logged without secrets');
+      },
+      setNextRotationAt: (value) => reported.push(value),
+    },
+  });
+  await tick();
+  await jobs.get('管理画面のログインリンク更新').run();
+
+  assert.equal(rotations, 2);
+  assert.deepEqual(reported, [nextRun, nextRun]);
+  assert.equal(errors.mock.callCount(), 0);
+});
+
+test('waits for asynchronous jobs and contains their failures', async (t) => {
+  const updates = [];
+  let failure;
+  patch(t, countdownFunctions, 'sendCountdownMessage', async () => {
+    await tick();
+    throw new Error('Discord unavailable');
+  });
+  const { errors, jobs } = await startCron(t, {
+    services: {
+      discord: {
+        client: {},
+        sesameDiscordService: {
+          updateSesameStatusAllVoiceChannels: async (status) => {
+            await tick();
+            if (failure === 'update') throw new Error('Discord unavailable');
+            updates.push(status);
+          },
+        },
+      },
+      sesame: {
+        isEnabled: () => failure !== 'disabled',
+        getSesameDeviceStatus: async () => {
+          if (failure === 'status') throw new Error('Sesame unavailable');
+          return 'locked';
+        },
+      },
+    },
+  });
+  const sesame = jobs.get('Sesameの状態更新');
+
+  await sesame.run();
+  failure = 'disabled';
+  await sesame.run();
+  assert.deepEqual(updates, ['locked']);
+  assert.equal(errors.mock.callCount(), 0);
+  for (failure of ['status', 'update']) await sesame.run();
+  await jobs.get('カウントダウン通知').run();
+
   assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
+    errors.mock.calls.map(({ arguments: [message, { error }] }) => [message, error.message]),
     [
-      { expression: '1 0 * * *', options: { timezone: 'Asia/Tokyo' } },
-      { expression: '0 17 * * *', options: { timezone: 'Asia/Tokyo' } },
-      { expression: '0 8 * * *', options: { timezone: 'Asia/Tokyo' } },
+      [
+        '定期処理「Sesameの状態更新」に失敗しました: Error: Sesame unavailable',
+        'Sesame unavailable',
+      ],
+      [
+        '定期処理「Sesameの状態更新」に失敗しました: Error: Discord unavailable',
+        'Discord unavailable',
+      ],
+      [
+        '定期処理「カウントダウン通知」に失敗しました: Error: Discord unavailable',
+        'Discord unavailable',
+      ],
     ]
   );
 });
 
-test('registers the shared config sync job only once', () => {
-  const scheduled = [];
-  const cron = new CronService({ discord: {} });
-  cron.schedule = (expression, task, options) => scheduled.push({ expression, task, options });
-
-  cron.startConfigSyncScheduler();
-  cron.startConfigSyncScheduler();
-
-  assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
-    [{ expression: '*/1 * * * *', options: undefined }]
-  );
-});
-
-test('registers the Sesame job only once when explicitly started', () => {
-  const scheduled = [];
-  const cron = new CronService({ discord: {} });
-  cron.schedule = (expression, task, options) => scheduled.push({ expression, task, options });
-
-  cron.startSesameScheduler();
-  cron.startSesameScheduler();
-
-  assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
-    [{ expression: '*/5 * * * *', options: undefined }]
-  );
-});
-
-test('registers the reminder worker once when the reminder database is configured', () => {
-  const scheduled = [];
-  const cron = new CronService({
-    discord: { client: {} },
-    notion: { reminderService: { dispatchDue: async () => {} } },
-  });
-  cron.schedule = (expression, task, options) => scheduled.push({ expression, task, options });
-
-  cron.startReminderScheduler();
-  cron.startReminderScheduler();
-
-  assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
-    [{ expression: '* * * * *', options: { timezone: 'Asia/Tokyo' } }]
-  );
-});
-
-test('runs the all-members role sync at startup and registers the daily JST job once', async (t) => {
-  const scheduled = [];
-  let syncs = 0;
-  patch(t, allMembersRole, 'synchronizeAllMembersRole', async () => {
-    syncs++;
-  });
-  const cron = new CronService({ discord: { client: {} } });
-  cron.schedule = (expression, task, options) => scheduled.push({ expression, task, options });
-
-  cron.startAllMembersRoleScheduler();
-  cron.startAllMembersRoleScheduler();
-  await new Promise((resolve) => globalThis.setImmediate(resolve));
-
-  assert.equal(syncs, 1);
-  assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
-    [{ expression: '0 4 * * *', options: { timezone: 'Asia/Tokyo' } }]
-  );
-
-  await scheduled[0].task();
-  assert.equal(syncs, 2);
-});
-
-test('registers and contains the admin login-link rotation job', async () => {
-  const scheduled = [];
-  let rotations = 0;
-  let nextRotation;
-  const nextRun = new Date('2026-08-08T19:05:00.000Z');
-  const cron = new CronService(
-    { discord: {} },
-    {
-      rotate: async () => {
-        rotations++;
-      },
-      setNextRotationAt: (value) => {
-        nextRotation = value;
-      },
-    }
-  );
-  cron.schedule = (expression, task, options) => {
-    scheduled.push({ expression, task, options });
-    return { getNextRun: () => nextRun };
+test('stops every task and waits for the job that is still running', async (t) => {
+  let finish;
+  let dispatches = 0;
+  const reminderService = {
+    dispatchDue: () => {
+      dispatches++;
+      return new Promise((resolve) => (finish = resolve));
+    },
   };
+  const { cron, destroyed, jobs } = await startCron(t, {
+    services: { notion: { reminderService } },
+  });
+  const reminders = jobs.get('リマインダーの配信');
+  const running = reminders.run();
+  await reminders.run(); // 重なった実行は、何もせずに終わる。
+  assert.equal(dispatches, 1);
 
-  cron.startAdminLoginLinkScheduler();
-  cron.startAdminLoginLinkScheduler();
-  await new Promise((resolve) => globalThis.setImmediate(resolve));
-
-  assert.equal(rotations, 1);
-  assert.equal(nextRotation, nextRun);
-  assert.deepEqual(
-    scheduled.map(({ expression, options }) => ({ expression, options })),
-    [{ expression: '5 4 * * *', options: { timezone: 'Asia/Tokyo' } }]
-  );
+  let stopped = false;
+  const stopping = cron.stop().then(() => (stopped = true));
+  await tick();
+  assert.deepEqual(destroyed, [...jobs.keys()]);
+  assert.equal(stopped, false);
+  finish();
+  await Promise.all([running, stopping]);
+  assert.equal(stopped, true);
 });
 
-test('logs and contains an asynchronous practice notification failure', async (t) => {
-  const failure = new Error('practice notification failed');
-  const errors = [];
-  config.notionConfigs.set('practice_remind_threadid', 'practice-channel');
-  patch(t, practiceFunctions, 'notifyPractice', async () => {
-    throw failure;
-  });
-  const metadata = [];
-  patch(t, logger, 'error', async (message, details) => {
-    errors.push(message);
-    metadata.push(details);
-  });
-  const cron = new CronService({ discord: {} });
-
-  await cron.runNotifyPractice();
-
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /Error notify practice: Error: practice notification failed/);
-  assert.deepEqual(metadata, [{ error: failure }], 'the stack and cause are logged');
-});
-
-test('waits for the Sesame update and contains its failures', async (t) => {
-  const errors = t.mock.method(logger, 'error', async () => {});
-  const updates = [];
-  let failure;
-  const cron = new CronService({
-    discord: {
-      sesameDiscordService: {
-        updateSesameStatusAllVoiceChannels: async (status) => {
-          await new Promise((resolve) => globalThis.setImmediate(resolve));
-          if (failure === 'update') throw new Error('Discord unavailable');
-          updates.push(status);
-        },
-      },
-    },
-    sesame: {
-      isEnabled: () => true,
-      getSesameDeviceStatus: async () => {
-        if (failure === 'status') throw new Error('Sesame unavailable');
-        return 'locked';
-      },
-    },
-  });
-
-  await cron.runSesameScheduler();
-  assert.deepEqual(updates, ['locked']);
-  for (failure of ['status', 'update']) await cron.runSesameScheduler();
-  assert.equal(errors.mock.callCount(), 2);
-});
-
-test('waits for the countdown message and contains its failure', async (t) => {
-  const errors = t.mock.method(logger, 'error', async () => {});
-  const scheduled = [];
+test('leaves no node-cron task behind after stopping', async (t) => {
   patch(t, countdownFunctions, 'updateBotProfile', () => {});
-  patch(t, countdownFunctions, 'sendCountdownMessage', async () => {
-    await new Promise((resolve) => globalThis.setImmediate(resolve));
-    throw new Error('Discord unavailable');
-  });
-  const cron = new CronService({ discord: {} });
-  cron.schedule = (_expression, task) => scheduled.push(task);
-  cron.startCountdownScheduler();
-
-  await scheduled[0]();
-
-  assert.equal(errors.mock.callCount(), 1);
+  patch(t, allMembersRole, 'synchronizeAllMembersRole', async () => {});
+  // CronService と同じ ESM 版を読む。CommonJS 版とは、登録の一覧を共有しない。
+  const nodeCron = await import('node-cron');
+  const cron = new CronService({ discord: { client: {} }, notion: {} });
+  t.after(() => cron.stop());
+  await cron.start();
+  assert.equal(nodeCron.getTasks().size, 7);
+  await cron.stop();
+  assert.equal(nodeCron.getTasks().size, 0);
 });

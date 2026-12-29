@@ -78,22 +78,21 @@ async function createSubject(t, { javaScriptEnabled = true } = {}) {
     rotateLoginLink: async () => operations.push(['rotate-link']),
   };
   const app = express();
-  app.use(
-    '/admin',
-    createAdminRouter({
-      consoleService,
-      developmentAccess: true,
-      secureCookies: false,
-      sessionSecret: 'browser-test-only-session-secret',
-      sessionTtlMs: 60_000,
-      dashboard: () => ({
-        overall: 'operational',
-        generatedAt: new Date().toISOString(),
-        services: [],
-        system: { uptimeSeconds: 1, requestsToday: 0, startedAt: new Date().toISOString() },
-      }),
-    })
-  );
+  const admin = createAdminRouter({
+    consoleService,
+    developmentAccess: true,
+    secureCookies: false,
+    sessionSecret: 'browser-test-only-session-secret',
+    sessionTtlMs: 60_000,
+    dashboard: () => ({
+      overall: 'operational',
+      generatedAt: new Date().toISOString(),
+      services: [],
+      system: { uptimeSeconds: 1, requestsToday: 0, startedAt: new Date().toISOString() },
+    }),
+  });
+  t.after(() => admin.close());
+  app.use('/admin', admin.router);
   const server = app.listen(0, '127.0.0.1');
   t.after(() => {
     server.closeAllConnections();

@@ -67,7 +67,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 | Sesame | `src/services/sesame/sesameService.ts`、`sesameDiscordService.ts` | `sesameService`、`sesameDiscordService` | 不可 |
 | リマインダー | `src/services/reminder/*`、`reminderInteractions.ts` | `reminderService`、`reminderInteractions` | 不可 |
 | 定期処理 | `src/services/cron/CronService.ts` | `cronService` | 不可 |
-| 環境変数・起動 | `src/env.ts`、`src/app.ts` | `env`、`appBootstrap`、`disabledIntegrations` | プレビューの起動ログ |
+| 環境変数・起動・停止 | `src/env.ts`、`src/app.ts`、`src/shutdown.ts` | `env`、`appBootstrap`、`shutdown`、`disabledIntegrations` | プレビューの起動ログ |
 | ログ | `src/utils/logger.ts`、`logMetadata.ts` | `logger` | 不可 |
 
 テストのファイル名は`test/<名前>.test.cjs`である。

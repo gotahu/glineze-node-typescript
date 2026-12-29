@@ -1,6 +1,6 @@
 import express, { Request, Router } from 'express';
 import { csrfSync } from 'csrf-sync';
-import { rateLimit } from 'express-rate-limit';
+import { MemoryStore as LoginAttemptStore, rateLimit } from 'express-rate-limit';
 import session from 'express-session';
 import createMemoryStore from 'memorystore';
 import { logger } from '../../../utils/logger';
@@ -31,7 +31,11 @@ const csrf = csrfSync({
 export const generateToken = csrf.generateToken;
 
 /** セッションの開始からログイン、CSRF の検査まで。これより後ろのルートは、認証済みの操作だけを受ける。 */
-export function createAuthRouter(options: AdminAuthOptions): Router {
+export function createAuthRouter(options: AdminAuthOptions): {
+  router: Router;
+  /** 期限切れのセッションとログイン回数を片付けるタイマーを止める。 */
+  close(): void;
+} {
   const router = Router();
   const MemoryStore = createMemoryStore(session);
   const store = new MemoryStore({ checkPeriod: 60 * 60 * 1_000 });
@@ -54,7 +58,9 @@ export function createAuthRouter(options: AdminAuthOptions): Router {
   );
   router.use(express.urlencoded({ extended: false, limit: '64kb' }));
 
+  const loginAttempts = new LoginAttemptStore();
   const loginLimiter = rateLimit({
+    store: loginAttempts,
     windowMs: 15 * 60 * 1_000,
     limit: 20,
     standardHeaders: 'draft-8',
@@ -97,7 +103,13 @@ export function createAuthRouter(options: AdminAuthOptions): Router {
     });
   });
 
-  return router;
+  return {
+    router,
+    close: () => {
+      store.stopInterval();
+      loginAttempts.shutdown();
+    },
+  };
 }
 
 function isLoopbackAddress(address: string | undefined): boolean {
