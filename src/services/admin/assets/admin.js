@@ -1,4 +1,4 @@
-export const ADMIN_CLIENT_JS = String.raw`(() => {
+(() => {
   const adminPath = '/admin';
   const pendingSubmissions = new WeakSet();
   const mobileNavigation = window.matchMedia('(max-width: 760px)');
@@ -35,10 +35,14 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     if (label) label.textContent = busy ? '保存中…' : '変更を保存';
   }
 
-  function showRequestError(source) {
-    const feedback = source?.hasAttribute('hx-post')
-      ? document.querySelector(source.getAttribute('hx-target'))
-      : null;
+  /** 「確認」ボタンの結果欄。ほかのボタンでは null を返す。 */
+  function getVerificationFeedback(submitter) {
+    if (submitter?.name !== '_verify') return null;
+    return document.getElementById('setting-feedback-' + submitter.value);
+  }
+
+  function showRequestError(submitter) {
+    const feedback = getVerificationFeedback(submitter);
     const message = document.createElement(feedback ? 'small' : 'aside');
     message.className = feedback ? 'field-message error' : 'flash error';
     message.setAttribute('role', 'alert');
@@ -52,7 +56,11 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
   }
 
   function getSettingFields(form) {
-    return [...form.querySelectorAll('.setting-row input:not([type="hidden"]), .setting-row textarea, .setting-row select')];
+    return [
+      ...form.querySelectorAll(
+        '.setting-row input:not([type="hidden"]), .setting-row textarea, .setting-row select'
+      ),
+    ];
   }
 
   function getSettingFieldValue(field) {
@@ -60,7 +68,7 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
   }
 
   function clearVerificationFeedback(field) {
-    if (!field.closest('.setting-row')?.querySelector('button[hx-post]')) return;
+    if (!field.closest('.setting-row')?.querySelector('button[name="_verify"]')) return;
     const feedback = document.getElementById('setting-feedback-' + field.name);
     for (const message of feedback?.querySelectorAll('[role="alert"], [role="status"]') || []) {
       message.remove();
@@ -101,7 +109,9 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
         url.hostname.endsWith('.notion.so');
       if (!notionHost) return undefined;
       for (const segment of url.pathname.split('/').reverse()) {
-        const match = segment.match(/(?:^|-)([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i);
+        const match = segment.match(
+          /(?:^|-)([0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+        );
         if (match?.[1]) return match[1];
       }
     } catch {
@@ -122,11 +132,19 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
 
   function validateNotifyDays(field) {
     if (!field?.matches('[data-validate-notify-days]')) return true;
-    const parts = field.value.trim().split(',').map((item) => item.trim());
-    const valid = parts.length > 0 && parts.every((item) => /^\d+$/.test(item) && Number(item) <= 3650);
+    const parts = field.value
+      .trim()
+      .split(',')
+      .map((item) => item.trim());
+    // 未設定の項目は、空のままにできる。
+    const valid =
+      (field.value.trim() === '' && !field.required) ||
+      parts.every((item) => /^\d+$/.test(item) && Number(item) <= 3650);
     field.setCustomValidity(valid ? '' : notifyDaysError);
     field.setAttribute('aria-invalid', String(!valid));
-    const message = document.querySelector('[data-client-validation-for="' + CSS.escape(field.name) + '"]');
+    const message = document.querySelector(
+      '[data-client-validation-for="' + CSS.escape(field.name) + '"]'
+    );
     if (message) message.hidden = valid;
     return valid;
   }
@@ -144,40 +162,21 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     updateSaveDock(form);
   }
 
-  // practiceTemplateService.ts の AVAILABLE_PLACEHOLDERS と同じキーをそろえる（テストで確認）。
-  const practicePreviewValues = {
-    accessText: '○○駅から徒歩5分',
-    dateLabel: '8/15(土)',
-    notionUrl: 'https://notion.so/0123456789abcdef0123456789abcdef',
-    pageId: '0123456789abcdef0123456789abcdef',
-    placeNames: '市民文化センター',
-    placeText: '市民文化センター\n練習室A\n○○駅から徒歩5分',
-    programText: '基礎合奏・演奏会曲',
-    publicityNotice: '＊渉外（佐藤）',
-    publicityText: '佐藤',
-    room: '練習室A',
-    teachersNotice: '＊山田先生がいらっしゃいます。',
-    teachersText: '山田先生',
-    timeText: '18:00〜21:00',
-    title: '合奏練習',
-    ttText: '基礎合奏・演奏会曲\n＊山田先生がいらっしゃいます。\n＊渉外（佐藤）',
-  };
-
-  function renderPreviewTemplate(preview, template, kind, validPlaceholders) {
-    const values = kind === 'countdown'
-      ? { title: '第12回定期演奏会', days: '8' }
-      : practicePreviewValues;
-    const pattern = /{{\s*([A-Za-z][A-Za-z0-9]*)\s*}}|{\s*(title|days)\s*}/g;
+  function renderPreviewTemplate(preview, template) {
+    const values = JSON.parse(preview.dataset.previewValues || '{}');
+    // 波かっこ1つの書き方は、カウントダウンだけで使える。
+    const pattern =
+      preview.dataset.previewKind === 'countdown'
+        ? /{{\s*([A-Za-z][A-Za-z0-9]*)\s*}}|{\s*(title|days)\s*}/g
+        : /{{\s*([A-Za-z][A-Za-z0-9]*)\s*}}/g;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
 
     for (const match of template.matchAll(pattern)) {
-      fragment.append(document.createTextNode(template.slice(cursor, match.index)));
+      fragment.append(template.slice(cursor, match.index));
       const key = match[1] || match[2];
-      if (Object.prototype.hasOwnProperty.call(values, key)) {
-        fragment.append(document.createTextNode(values[key]));
-      } else if (validPlaceholders.has(key)) {
-        fragment.append(document.createTextNode(match[0]));
+      if (Object.hasOwn(values, key)) {
+        fragment.append(values[key]);
       } else {
         const warning = document.createElement('span');
         warning.className = 'invalid-placeholder';
@@ -188,21 +187,16 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
       cursor = match.index + match[0].length;
     }
 
-    fragment.append(document.createTextNode(template.slice(cursor)));
+    fragment.append(template.slice(cursor));
     preview.replaceChildren(fragment);
   }
 
   function updateMessagePreview(source) {
     if (!source?.id) return;
-    const preview = document.querySelector('[data-message-preview][data-preview-source="' + CSS.escape(source.id) + '"]');
-    if (!preview) return;
-    const validPlaceholders = new Set((source.dataset.validPlaceholders || '').split(',').filter(Boolean));
-    renderPreviewTemplate(
-      preview,
-      source.value,
-      preview.dataset.previewKind || 'practice',
-      validPlaceholders
+    const preview = document.querySelector(
+      '[data-message-preview][data-preview-source="' + CSS.escape(source.id) + '"]'
     );
+    if (preview) renderPreviewTemplate(preview, source.value);
   }
 
   function updateAllMessagePreviews(form) {
@@ -234,7 +228,8 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     const label = button.querySelector('span');
     if (icon) icon.className = 'ti ' + (enabled ? 'ti-x' : 'ti-pencil');
     if (label) label.textContent = enabled ? 'キャンセル' : '編集';
-    const fieldLabel = row.querySelector('.setting-copy label')?.firstChild?.textContent?.trim() || '通知本文';
+    const fieldLabel =
+      row.querySelector('.setting-copy label')?.firstChild?.textContent?.trim() || '通知本文';
     button.setAttribute('aria-label', fieldLabel + (enabled ? 'の編集をキャンセル' : 'を編集'));
     if (enabled) field.focus({ preventScroll: true });
     updateMessagePreview(field);
@@ -314,11 +309,6 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     else if (currentFooter) currentFooter.remove();
     else if (nextFooter) document.body.append(nextFooter);
 
-    // DOM replaced outside htmx must be processed before its buttons can issue requests.
-    for (const element of [nextHeader, nextMain, nextFooter]) {
-      if (element) window.htmx.process(element);
-    }
-
     document.title = parsed.title;
     document.body.className = parsed.body.className;
     initializeNavigation();
@@ -327,7 +317,8 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
 
     const preserveScroll = typeof scrollPosition === 'number';
     const hash = new URL(url, window.location.href).hash;
-    const target = !preserveScroll && hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    const target =
+      !preserveScroll && hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
     nextMain.setAttribute('tabindex', '-1');
     nextMain.focus({ preventScroll: preserveScroll || Boolean(target) });
 
@@ -357,15 +348,52 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     return true;
   }
 
-  async function loadPage(url, historyMode) {
+  /** 管理画面の HTML を受け取る。入力の誤りなどを示すエラー応答も、画面として返す。 */
+  async function fetchPage(url, options) {
     const response = await fetch(url, {
+      ...options,
       headers: { Accept: 'text/html', 'X-Requested-With': 'fetch' },
       credentials: 'same-origin',
     });
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('text/html')) throw new Error('HTML以外の応答を受信しました。');
-    replacePage(await response.text(), response.url || url, historyMode);
+    return { response, html: await response.text() };
+  }
+
+  async function loadPage(url, historyMode) {
+    const { response, html } = await fetchPage(url);
+    replacePage(html, response.url || url, historyMode);
     initializeSettingsForm(document.querySelector('#settings-form'));
+  }
+
+  function toSearchParams(formData) {
+    const params = new URLSearchParams();
+    for (const [name, value] of formData.entries()) {
+      if (typeof value === 'string') params.append(name, value);
+    }
+    return params;
+  }
+
+  /** 送信先やデータベースを確認し、結果欄だけを置き換える。編集中の入力には触れない。 */
+  async function verifySetting(form, submitter) {
+    // 無効にしたボタンの値は送信されないため、先に送信内容を作る。
+    const body = toSearchParams(new FormData(form, submitter));
+    setSubmitterBusy(submitter, true);
+    try {
+      const { html } = await fetchPage(submitter.formAction, { method: 'POST', body });
+      const feedback = getVerificationFeedback(submitter);
+      const result = new DOMParser().parseFromString(html, 'text/html').getElementById(feedback.id);
+      // ログインやフォームの期限が切れたときは、結果欄のない画面が届く。
+      if (!result) throw new Error('確認結果を読み取れませんでした。');
+      feedback.replaceWith(result);
+      document
+        .getElementById('setting-' + submitter.value)
+        ?.setAttribute('aria-invalid', String(Boolean(result.querySelector('.error'))));
+    } catch {
+      showRequestError(submitter);
+    } finally {
+      setSubmitterBusy(submitter, false);
+    }
   }
 
   document.addEventListener('click', (event) => {
@@ -380,7 +408,8 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     if (placeholderButton) {
       event.preventDefault();
       const target = document.getElementById(placeholderButton.dataset.target || '');
-      if (!(target instanceof HTMLTextAreaElement) || target.readOnly || placeholderButton.disabled) return;
+      if (!(target instanceof HTMLTextAreaElement) || target.readOnly || placeholderButton.disabled)
+        return;
       const token = placeholderButton.dataset.insertPlaceholder || '';
       const start = target.selectionStart ?? target.value.length;
       const end = target.selectionEnd ?? start;
@@ -401,7 +430,15 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
       return;
     }
 
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     const link = event.target.closest('a');
     if (!link || !isAdminLink(link)) return;
 
@@ -424,8 +461,9 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     const submitter = event.submitter;
-    if (submitter?.hasAttribute('hx-post')) {
+    if (submitter?.name === '_verify') {
       event.preventDefault();
+      verifySetting(form, submitter);
       return;
     }
 
@@ -447,10 +485,6 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
       }
     }
     if (submitter?.name) data.set(submitter.name, submitter.value);
-    const body = new URLSearchParams();
-    for (const [name, value] of data.entries()) {
-      if (typeof value === 'string') body.append(name, value);
-    }
     const hadUnsavedChanges = !document.querySelector('[data-save-dock]')?.hidden;
     // 触っていない項目は、新しく届いた値をそのまま使う。
     const editedInitialValues = new Map(
@@ -470,20 +504,8 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
 
     setSubmitterBusy(submitter, true);
 
-    fetch(url, {
-      method,
-      headers: {
-        Accept: 'text/html',
-        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-        'X-Requested-With': 'fetch',
-      },
-      credentials: 'same-origin',
-      body: method === 'GET' ? undefined : body,
-    })
-      .then(async (response) => {
-        const contentType = response.headers.get('content-type') || '';
-        if (!contentType.includes('text/html')) throw new Error('HTML以外の応答を受信しました。');
-        const html = await response.text();
+    fetchPage(url, { method, body: method === 'GET' ? undefined : toSearchParams(data) })
+      .then(({ response, html }) => {
         replacePage(html, response.url || url.href, 'replace', scrollPosition);
         const nextSettingsForm = document.querySelector('#settings-form');
         if (nextSettingsForm instanceof HTMLFormElement) {
@@ -518,21 +540,15 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
 
   document.addEventListener('input', (event) => {
     const field = event.target;
-    if (field instanceof HTMLElement && field.closest('#settings-form') && field.getAttribute('name') !== '_csrf') {
+    if (
+      field instanceof HTMLElement &&
+      field.closest('#settings-form') &&
+      field.getAttribute('name') !== '_csrf'
+    ) {
       clearVerificationFeedback(field);
       normalizeNotionDatabaseField(field);
       validateNotifyDays(field);
       updateToggleState(field);
-      if ('value' in field) updateMessagePreview(field);
-      updateSaveDock(field.closest('#settings-form'));
-    }
-  });
-
-  document.addEventListener('change', (event) => {
-    const field = event.target;
-    if (field instanceof HTMLElement && field.closest('#settings-form') && field.getAttribute('name') !== '_csrf') {
-      normalizeNotionDatabaseField(field);
-      validateNotifyDays(field);
       if ('value' in field) updateMessagePreview(field);
       updateSaveDock(field.closest('#settings-form'));
     }
@@ -545,19 +561,6 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
     }
   });
 
-  document.addEventListener('htmx:afterSwap', (event) => {
-    const target = event.detail?.target;
-    if (!(target instanceof HTMLElement) || !target.id.startsWith('setting-feedback-')) return;
-    const feedback = document.getElementById(target.id);
-    if (!feedback) return;
-    const field = document.getElementById(feedback.id.replace('setting-feedback-', 'setting-'));
-    field?.setAttribute('aria-invalid', String(Boolean(feedback.querySelector('.field-message.error'))));
-  });
-
-  for (const eventName of ['htmx:sendError', 'htmx:timeout', 'htmx:responseError']) {
-    document.addEventListener(eventName, (event) => showRequestError(event.detail?.elt));
-  }
-
   window.addEventListener('popstate', () => {
     if (window.location.hash && moveToSection(window.location.href, 'none')) return;
     loadPage(window.location.href, 'none').catch(() => showRequestError());
@@ -566,7 +569,8 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
   function boot() {
     initializeNavigation();
     initializeSettingsForm(document.querySelector('#settings-form'));
-    if (window.location.hash) window.requestAnimationFrame(() => moveToSection(window.location.href, 'none'));
+    if (window.location.hash)
+      window.requestAnimationFrame(() => moveToSection(window.location.href, 'none'));
   }
 
   if (document.readyState === 'loading') {
@@ -574,4 +578,4 @@ export const ADMIN_CLIENT_JS = String.raw`(() => {
   } else {
     boot();
   }
-})();`;
+})();

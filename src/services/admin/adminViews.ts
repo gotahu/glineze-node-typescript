@@ -1,25 +1,12 @@
 import { Eta } from 'eta';
+import {
+  COUNTDOWN_PLACEHOLDERS,
+  PlaceholderDefinition,
+  PRACTICE_PLACEHOLDERS,
+} from '../messagePlaceholders';
 import { AdminSettingField } from './adminConsoleService';
 
 const eta = new Eta({ autoEscape: true, cache: true });
-
-const PRACTICE_PLACEHOLDER_LABELS: Record<string, string> = {
-  accessText: 'アクセス',
-  dateLabel: '日付',
-  notionUrl: 'Notion URL',
-  pageId: 'ページID',
-  placeNames: '施設名',
-  placeText: '場所',
-  programText: '練習内容',
-  publicityNotice: '情宣案内',
-  publicityText: '情宣担当',
-  room: '部屋',
-  teachersNotice: '先生案内',
-  teachersText: '先生名',
-  timeText: '時間',
-  title: 'タイトル',
-  ttText: 'TT',
-};
 
 type PageOptions = {
   title: string;
@@ -36,12 +23,10 @@ const layoutTemplate = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"selfRequestsOnly":true}'>
   <title><%= it.title %> | Glineze 管理画面</title>
   <link rel="stylesheet" href="/admin/assets/tabler-icons.css">
-  <link rel="stylesheet" href="/admin/assets/admin.css?v=20261004-dads-1">
-  <script src="/admin/assets/htmx.min.js" defer></script>
-  <script src="/admin/assets/admin.js?v=20261006-async-1" defer></script>
+  <link rel="stylesheet" href="/admin/assets/admin.css">
+  <script src="/admin/assets/admin.js" defer></script>
 </head>
 <body class="<%= it.authenticated ? 'admin-shell' : 'auth-shell' %>">
   <a class="skip-link" href="#main-content">本文へ移動</a>
@@ -228,10 +213,25 @@ export function renderDashboard(
   );
 }
 
+type PlaceholderOption = PlaceholderDefinition & { value: string };
+
+/** 挿入ボタンとプレビューの表示に使う、プレースホルダーの一覧と見本の値。 */
+function describePlaceholders(definitions: Readonly<Record<string, PlaceholderDefinition>>): {
+  options: PlaceholderOption[];
+  previewValues: string;
+} {
+  const options = Object.entries(definitions).map(([value, item]) => ({ value, ...item }));
+  return {
+    options,
+    previewValues: JSON.stringify(
+      Object.fromEntries(options.map(({ value, sample }) => [value, sample]))
+    ),
+  };
+}
+
 export function renderSettingsForm(
   category: string,
   fields: AdminSettingField[],
-  csrfToken: string,
   fieldErrors: Readonly<Record<string, string>> = {},
   channelChecks: Readonly<Record<string, { ok: boolean; message: string }>> = {}
 ): string {
@@ -240,15 +240,16 @@ export function renderSettingsForm(
       <% it.fields.forEach(function(field) { %>
         <div class="setting-row <%= field.input === 'textarea' ? 'textarea-row' : '' %>">
           <div class="setting-copy">
-            <label id="setting-label-<%= field.key %>" for="setting-<%= field.key %>"><%= field.label %><% if (!field.secret && field.input !== 'boolean') { %><span class="requirement">※必須</span><% } %></label>
+            <label id="setting-label-<%= field.key %>" for="setting-<%= field.key %>"><%= field.label %><% if (!field.secret && field.input !== 'boolean') { %><% if (field.configured) { %><span class="requirement">※必須</span><% } else { %><span class="requirement optional">任意（未設定）</span><% } %><% } %></label>
             <small id="setting-description-<%= field.key %>"><%= field.description %></small>
           </div>
           <div class="setting-control">
             <% if (field.key === 'countdown_message') { %>
               <div class="placeholder-toolbar" aria-label="カウントダウンのプレースホルダー">
                 <span>プレースホルダーを挿入</span>
-                <button type="button" class="placeholder-chip" data-insert-placeholder="{{title}}" data-target="setting-countdown_message" disabled>イベント名 <code>{{title}}</code></button>
-                <button type="button" class="placeholder-chip" data-insert-placeholder="{{days}}" data-target="setting-countdown_message" disabled>残り日数 <code>{{days}}</code></button>
+                <% it.countdownPlaceholders.options.forEach(function(item) { %>
+                <button type="button" class="placeholder-chip" data-insert-placeholder="{{<%= item.value %>}}" data-target="setting-countdown_message" disabled><%= item.label %> <code>{{<%= item.value %>}}</code></button>
+                <% }) %>
               </div>
             <% } %>
             <div class="control-line">
@@ -259,7 +260,7 @@ export function renderSettingsForm(
                   <span>有効にする</span><span class="checkbox-state" data-toggle-state aria-hidden="true"><%= field.value === 'true' ? '有効' : '無効' %></span>
                 </label>
               <% } else if (field.input === 'textarea') { %>
-                <textarea id="setting-<%= field.key %>" name="<%= field.key %>" aria-describedby="setting-description-<%= field.key %> setting-feedback-<%= field.key %>" <% if (it.fieldErrors[field.key]) { %>aria-invalid="true"<% } %> <% if (field.key === 'countdown_message') { %>data-valid-placeholders="title,days"<% } %> required readonly><%= field.value || '' %></textarea>
+                <textarea id="setting-<%= field.key %>" name="<%= field.key %>" aria-describedby="setting-description-<%= field.key %> setting-feedback-<%= field.key %>" <% if (it.fieldErrors[field.key]) { %>aria-invalid="true"<% } %> <%= field.configured ? 'required' : '' %> readonly><%= field.value || '' %></textarea>
               <% } else { %>
                 <input
                   id="setting-<%= field.key %>"
@@ -267,7 +268,7 @@ export function renderSettingsForm(
                   type="<%= field.input === 'secret' ? 'password' : field.input %>"
                   value="<%= field.secret ? '' : (field.value || '') %>"
                   placeholder="<%= field.secret && field.configured ? '設定済み（変更時のみ入力）' : '' %>"
-                  <%= field.secret ? '' : 'required' %>
+                  <%= !field.secret && field.configured ? 'required' : '' %>
                   autocomplete="off"
                   aria-describedby="setting-description-<%= field.key %> setting-feedback-<%= field.key %><% if (field.key === 'countdown_notify_days') { %> setting-validation-<%= field.key %><% } %>"
                   <% if (it.fieldErrors[field.key]) { %>aria-invalid="true"<% } %>
@@ -296,12 +297,6 @@ export function renderSettingsForm(
                   name="_verify"
                   value="<%= field.key %>"
                   aria-label="<%= field.label %>を確認"
-                  hx-post="/admin/actions/verify-channel"
-                  hx-include="#settings-form"
-                  hx-target="#setting-feedback-<%= field.key %>"
-                  hx-select="#setting-feedback-<%= field.key %>"
-                  hx-swap="outerHTML"
-                  hx-disabled-elt="this"
                 >確認</button>
               <% } else if (field.notionDatabase) { %>
                 <button
@@ -313,12 +308,6 @@ export function renderSettingsForm(
                   name="_verify"
                   value="<%= field.key %>"
                   aria-label="<%= field.label %>を確認"
-                  hx-post="/admin/actions/verify-notion-database"
-                  hx-include="#settings-form"
-                  hx-target="#setting-feedback-<%= field.key %>"
-                  hx-select="#setting-feedback-<%= field.key %>"
-                  hx-swap="outerHTML"
-                  hx-disabled-elt="this"
                 >確認</button>
               <% } %>
             </div>
@@ -342,14 +331,20 @@ export function renderSettingsForm(
             <% if (field.key === 'countdown_message') { %>
               <div class="message-preview compact-preview">
                 <div class="preview-heading"><span><i class="ti ti-message" aria-hidden="true"></i>プレビュー</span><small>現在の設定値で表示</small></div>
-                <pre><code data-message-preview data-preview-source="setting-countdown_message" data-preview-kind="countdown"></code></pre>
+                <pre><code data-message-preview data-preview-source="setting-countdown_message" data-preview-kind="countdown" data-preview-values="<%= it.countdownPlaceholders.previewValues %>"></code></pre>
               </div>
             <% } %>
           </div>
         </div>
       <% }) %>
     </div>`,
-    { category, fields, csrfToken, fieldErrors, channelChecks }
+    {
+      category,
+      fields,
+      fieldErrors,
+      channelChecks,
+      countdownPlaceholders: describePlaceholders(COUNTDOWN_PLACEHOLDERS),
+    }
   );
 }
 
@@ -359,17 +354,11 @@ export function renderPracticeTemplate(
     preview: string;
     /** preview の表示元のページ。 */
     pageId?: string;
-    placeholders: string[];
   },
   fields: AdminSettingField[],
-  csrfToken: string,
   fieldErrors: Readonly<Record<string, string>> = {}
 ): string {
-  const settings = renderSettingsForm('practice-template', fields, csrfToken, fieldErrors);
-  const placeholderOptions = data.placeholders.map((value) => ({
-    value,
-    label: PRACTICE_PLACEHOLDER_LABELS[value] ?? value,
-  }));
+  const settings = renderSettingsForm('practice-template', fields, fieldErrors);
   return eta.renderString(
     `<%~ it.settings %>
     <div class="template-status-row">
@@ -389,13 +378,13 @@ export function renderPracticeTemplate(
       <div class="setting-control">
         <div class="placeholder-toolbar" aria-label="練習連絡のプレースホルダー">
           <span>プレースホルダーを挿入</span>
-          <% it.placeholderOptions.forEach(function(item) { %>
+          <% it.placeholders.options.forEach(function(item) { %>
             <button type="button" class="placeholder-chip" data-insert-placeholder="{{<%= item.value %>}}" data-target="practice-template-body" disabled><%= item.label %> <code>{{<%= item.value %>}}</code></button>
           <% }) %>
         </div>
         <input type="hidden" name="practice_template_page_id" value="<%= it.data.pageId ?? '' %>">
         <div class="control-line">
-          <textarea id="practice-template-body" name="practice_template_body" aria-describedby="practice-template-description" data-valid-placeholders="<%= it.data.placeholders.join(',') %>" maxlength="20000" required readonly><%= it.data.preview %></textarea>
+          <textarea id="practice-template-body" name="practice_template_body" aria-describedby="practice-template-description" maxlength="20000" required readonly><%= it.data.preview %></textarea>
           <button type="button" class="button compact secondary field-edit-button" data-edit-field aria-controls="practice-template-body" aria-label="通知本文を編集" aria-pressed="false"><i class="ti ti-pencil" aria-hidden="true"></i><span>編集</span></button>
         </div>
         <small class="placeholder-note"><i class="ti ti-info-circle" aria-hidden="true"></i>項目はカーソル位置に挿入され、送信時に実際の内容へ置き換わります。</small>
@@ -403,10 +392,10 @@ export function renderPracticeTemplate(
     </div>
     <div class="preview-block message-preview">
       <div class="preview-heading"><span><i class="ti ti-speakerphone" aria-hidden="true"></i>プレビュー</span><small>現在のテンプレートから生成</small></div>
-      <pre><code data-message-preview data-preview-source="practice-template-body" data-preview-kind="practice"></code></pre>
+      <pre><code data-message-preview data-preview-source="practice-template-body" data-preview-kind="practice" data-preview-values="<%= it.placeholders.previewValues %>"></code></pre>
     </div>
-    <details class="placeholder-help"><summary>利用可能なプレースホルダー</summary><p><%= it.placeholderOptions.map(function(item) { return item.label + ' {{' + item.value + '}}' }).join('、') %></p></details>`,
-    { data, settings, csrfToken, placeholderOptions }
+    <details class="placeholder-help"><summary>利用可能なプレースホルダー</summary><p><%= it.placeholders.options.map(function(item) { return item.label + ' {{' + item.value + '}}' }).join('、') %></p></details>`,
+    { data, settings, placeholders: describePlaceholders(PRACTICE_PLACEHOLDERS) }
   );
 }
 
@@ -457,10 +446,7 @@ export function renderAllSettings(sections: {
   );
 }
 
-export function renderSystemSettings(
-  status: Record<string, string | boolean>,
-  csrfToken: string
-): string {
+export function renderSystemSettings(status: Record<string, string | boolean>): string {
   const labels: Record<string, string> = {
     nodeEnv: '動作環境',
     notionAutomationEnabled: 'Notion Automation',
@@ -485,6 +471,6 @@ export function renderSystemSettings(
       <button type="submit" class="button secondary" formaction="/admin/actions/reload-config" formmethod="post" formnovalidate><i class="ti ti-refresh" aria-hidden="true"></i>Notionから設定を再読込</button>
       <button type="submit" class="button secondary" formaction="/admin/actions/rotate-login-link" formmethod="post" formnovalidate><i class="ti ti-link" aria-hidden="true"></i>ログインリンクを更新</button>
     </div>`,
-    { entries, csrfToken }
+    { entries }
   );
 }

@@ -12,6 +12,30 @@ export default tseslint.config(
     },
   },
   {
+    // 管理画面のブラウザで動く JavaScript。
+    files: ['src/services/admin/assets/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: Object.fromEntries(
+        [
+          'CSS',
+          'DOMParser',
+          'Event',
+          'FormData',
+          'HTMLDetailsElement',
+          'HTMLElement',
+          'HTMLFormElement',
+          'HTMLTextAreaElement',
+          'URL',
+          'URLSearchParams',
+          'document',
+          'fetch',
+          'window',
+        ].map((name) => [name, 'readonly'])
+      ),
+    },
+  },
+  {
     files: ['test/**/*.cjs', 'scripts/**/*.cjs'],
     languageOptions: {
       sourceType: 'commonjs',

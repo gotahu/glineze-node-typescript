@@ -82,7 +82,7 @@ Discordのスラッシュコマンド、Notionへの実際の読み書き、Sesa
 
 Dependabotの更新は、CIが通っても画面が壊れることがある。2026年12月の`@tabler/icons-webfont`3.53への更新では、フォントが分割ファイルになった。管理画面は`tabler-icons.woff2`しか配信していなかったため、アイコンが表示されなくなった。CIでは検出できず、`npm run verify:assets`で見つかった。
 
-- 管理画面で使うパッケージ（`@tabler/icons-webfont`、`htmx.org`）の更新では、手順3を必ず行う。
+- 管理画面で使うパッケージ（`@tabler/icons-webfont`）の更新では、手順3を必ず行う。
 - `discord.js`と`@notionhq/client`の更新では、型と単体テストに加え、変更履歴で破壊的変更を確かめる。実際の通信は確かめられないため、その旨を報告する。
 
 ## 報告の形
