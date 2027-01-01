@@ -31,7 +31,7 @@ npm run lint
 npm test
 ```
 
-ビルドと型チェックにはTypeScript 7を使います。ESLintとts-nodeは従来のコンパイラAPIを必要とするため、[Microsoftが案内する併用構成](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)に従い、`@typescript/native`にTypeScript 7、`typescript`に公式のTypeScript 6互換パッケージをnpmエイリアスで割り当てています。`tsc`は7系、`tsc6`と開発起動は6系を使用します。
+ビルドと型チェックにはTypeScript 7を使います。ESLint（typescript-eslint）は従来のコンパイラAPIを必要とするため、[Microsoftが案内する併用構成](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/)に従い、`@typescript/native`にTypeScript 7、`typescript`に公式のTypeScript 6互換パッケージをnpmエイリアスで割り当てています。`tsc`は7系、`tsc6`は6系です。開発起動の`npm run dev`は[tsx](https://tsx.is/)でTypeScriptを直接実行し、型は検査しません。型の確認には`npm run typecheck`を使ってください。
 
 ESLint関連の間接依存であるminimatchは、[11.0.1未満に影響するDoSの修正](https://github.com/advisories/GHSA-g3hv-75wg-m249)を取り込むため、`overrides`で11系を指定しています。ESLintとtypescript-eslintの依存指定が11系に対応したら、この指定を削除できます。
 
