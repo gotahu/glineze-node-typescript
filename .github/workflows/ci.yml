@@ -18,7 +18,7 @@ jobs:
     name: Lint, typecheck, and test
     runs-on: ubuntu-latest
     # Repository policy only permits selected actions, so keep this job action-free.
-    container: node:26.15.0-bookworm
+    container: node:26.15.1-bookworm
     timeout-minutes: 15
     env:
       NODE_ENV: test
